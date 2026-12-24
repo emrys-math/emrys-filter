@@ -306,7 +306,7 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
   # The compile-cost table: tools/compile_cost.py times the compile commands of the translation
   # units below, which compile_cost_units.json lists. Each is an object library that nothing links,
   # so building it checks only that it compiles. They are, for each problem and linearization, the
-  # EmrysFilter side and the plain-Eigen one, whose ratio is the claim; each umbrella header alone,
+  # EmrysFilter side and hand-coded Eigen, whose ratio is the claim; each umbrella header alone,
   # against Eigen/Dense alone; and the consumer project's main.cpp, where a new user starts.
   set(compile_cost_units)
   set(compile_cost_targets)
@@ -324,7 +324,7 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     foreach(kind IN ITEMS Analytic AutoDiff)
       string(TOLOWER "${problem}_${kind}" name)
       emrys_filter_compile_cost_unit(emrys_filter_compile_cost_${name}_eigen
-        ${problem}/compile_cost.cpp "${problem}, ${kind}, plain Eigen" ""
+        ${problem}/compile_cost.cpp "${problem}, ${kind}, hand-coded Eigen" ""
         COMPILE_COST_EMRYS=0 COMPILE_COST_KIND=${kind}
       )
       emrys_filter_compile_cost_unit(emrys_filter_compile_cost_${name}_emrys
@@ -335,15 +335,15 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
   endforeach()
   # The invariant filter has one linearization, the one its models return.
   emrys_filter_compile_cost_unit(emrys_filter_compile_cost_invariant_eigen
-    invariant/compile_cost.cpp "invariant, plain Eigen" "" COMPILE_COST_EMRYS=0
+    invariant/compile_cost.cpp "invariant, hand-coded Eigen" "" COMPILE_COST_EMRYS=0
   )
   emrys_filter_compile_cost_unit(emrys_filter_compile_cost_invariant_emrys
     invariant/compile_cost.cpp "invariant, EmrysFilter" emrys_filter_compile_cost_invariant_eigen COMPILE_COST_EMRYS=1
   )
-  # The plain-Eigen particle filter computes its likelihood one way, and is the reference for both
+  # The hand-coded particle filter computes its likelihood one way, and is the reference for both
   # of EmrysFilter's.
   emrys_filter_compile_cost_unit(emrys_filter_compile_cost_particles_eigen
-    particles/compile_cost.cpp "particles, plain Eigen" "" COMPILE_COST_EMRYS=0
+    particles/compile_cost.cpp "particles, hand-coded Eigen" "" COMPILE_COST_EMRYS=0
   )
   foreach(kind IN ITEMS Noise Own)
     string(TOLOWER "${kind}" name)

@@ -1,7 +1,7 @@
 // The ranging filter as a program would use it, one translation unit of the compile-cost table:
-// COMPILE_COST_EMRYS chooses the EmrysFilter side (1) or the plain-Eigen one (0), and
-// COMPILE_COST_KIND the linearization. filterRun() has external linkage, so the compiler emits all
-// of it although nothing calls it.
+// COMPILE_COST_EMRYS chooses the EmrysFilter side (1) or hand-coded Eigen (0), the filter written
+// with Eigen's LLT, and COMPILE_COST_KIND the linearization. filterRun() has external linkage, so
+// the compiler emits all of it although nothing calls it.
 
 #include "scenario.h"
 
@@ -22,7 +22,7 @@ filterRun(ScenarioOf<Small> const & scenario, TrajectoryOf<Small> const & run)
 #if COMPILE_COST_EMRYS
     auto filter = EmrysRanging<Small, Jacobian::COMPILE_COST_KIND>{scenario};
 #else
-    auto filter = EigenRanging<Small, Jacobian::COMPILE_COST_KIND>{scenario};
+    auto filter = EigenRanging<Small, Jacobian::COMPILE_COST_KIND, double, Factorization::EigenLlt>{scenario};
 #endif
     for (auto const & z : run.ranges)
     {

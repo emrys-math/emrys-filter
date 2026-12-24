@@ -7,7 +7,7 @@ Reads the units from compile_cost_units.json in the build directory, which the b
 CMakeLists.txt writes, and their commands from compile_commands.json. Runs each command --repeat
 times and keeps the least CPU time and wall time, since a busy machine only adds to them, and the
 largest peak memory. The ratios divide a unit's times by its reference's: an EmrysFilter unit's
-plain-Eigen partner, or for an umbrella header, Eigen/Dense alone. MSVC generates code on several
+hand-coded Eigen partner, or for an umbrella header, Eigen/Dense alone. MSVC generates code on several
 threads, so its CPU time exceeds its wall time, and its wall ratio is the one a user waits through.
 
 With --match, it times every compile command whose source path matches REGEX instead, such as the

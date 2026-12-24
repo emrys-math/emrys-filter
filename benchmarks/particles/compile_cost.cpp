@@ -1,6 +1,6 @@
 // The particle filter as a program would use it, one translation unit of the compile-cost table:
 // COMPILE_COST_EMRYS chooses the EmrysFilter side (1), with COMPILE_COST_KIND its likelihood, or
-// the plain-Eigen one (0). filterRun() has external linkage, so the compiler emits all of it
+// hand-coded Eigen (0). filterRun() has external linkage, so the compiler emits all of it
 // although nothing calls it.
 
 #include "scenario.h"

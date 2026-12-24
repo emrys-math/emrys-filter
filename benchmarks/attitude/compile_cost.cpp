@@ -1,7 +1,7 @@
 // The attitude filter as a program would use it, one translation unit of the compile-cost table:
-// COMPILE_COST_EMRYS chooses the EmrysFilter side (1) or the plain-Eigen one (0), and
-// COMPILE_COST_KIND the linearization. filterRun() has external linkage, so the compiler emits all
-// of it although nothing calls it.
+// COMPILE_COST_EMRYS chooses the EmrysFilter side (1) or hand-coded Eigen (0), the filter written
+// with Eigen's LLT, and COMPILE_COST_KIND the linearization. filterRun() has external linkage, so
+// the compiler emits all of it although nothing calls it.
 
 #include "scenario.h"
 
@@ -22,7 +22,7 @@ filterRun(Scenario const & scenario, Trajectory const & run)
 #if COMPILE_COST_EMRYS
     auto filter = EmrysAttitude<Jacobian::COMPILE_COST_KIND>{scenario};
 #else
-    auto filter = EigenAttitude<Jacobian::COMPILE_COST_KIND>{scenario};
+    auto filter = EigenAttitude<Jacobian::COMPILE_COST_KIND, Factorization::EigenLlt>{scenario};
 #endif
     for (std::size_t k = 0; k < run.gyro.size(); ++k)
     {
