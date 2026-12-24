@@ -1,5 +1,7 @@
 # Benchmarks
 
+EmrysFilter is written for users who care about speed, as anyone who chooses C++ does. It does not aim to be the best choice for every project whose first requirement is speed: a filter written for one problem, or a library built around a few filters, can be tuned further than a library this broad, though on some problems EmrysFilter is the fastest of those measured.
+
 What a filter step costs with EmrysFilter: against other libraries, against the same filter written by hand in Eigen, and on Cortex-M boards. Unless a table says otherwise, a ratio is EmrysFilter's cost divided by the other implementation's: below 1 EmrysFilter costs less, above 1 it costs more.
 
 Two implementations are timed only after tests show that they compute the same estimate. [design/benchmarks.md](design/benchmarks.md) gives the method, the claim each benchmark backs, and why the reference is hand-written code.
