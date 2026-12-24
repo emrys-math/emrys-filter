@@ -4,9 +4,9 @@
 // their time per propagate-update step.
 //
 // OpenCV's filter never mirrors its covariance, and the asymmetry that rounding leaves in it grows
-// until the filter diverges: in double the pair agrees to 1e-9 for the first 400 to 500 steps of
-// each case, and by step 2000 OpenCV's spatial estimate is lost, while EmrysFilter's stays within
-// 2e-15 of its own estimate in long double. So each timed run is the first AgreedLength steps,
+// until the filter diverges: in double the pair agrees to 1e-9 over the first AgreedLength steps,
+// and by step 2000 OpenCV's spatial estimate is lost, while EmrysFilter's stays within 2e-13 of its
+// own estimate in long double. So each timed run is the first AgreedLength steps,
 // over which the pair agrees (opencv_agreement.cpp), and a timed filter starts over from the
 // initial estimate at its end, untimed. Each case first runs both filters through that run and
 // compares them, and stops if the comparison fails. It then times batches of steps through the

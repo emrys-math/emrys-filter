@@ -34,11 +34,11 @@ TYPED_TEST_SUITE(RangingOpenCvTest, Ranging::OpenCvAgreementCases);
 // compared on its lower triangle, the part EmrysFilter guarantees.
 //
 // The run is 300 steps, not the 500 of the other pairs, because OpenCV's agreement does not last:
-// the asymmetry that rounding leaves in its covariance grows, from 5e-13 to 1e-11 relative at step
-// 100 to 1e-3 to 7e-3 at step 1000, and the pair first differs by more than 1e-9 between steps 400
-// and 504 of each case. By step 2000 its spatial estimates have diverged, while EmrysFilter's stays
-// within 2e-15 of its own estimate in long double; with OpenCV's covariance mirrored after each
-// update, the two agree to 2e-15 over 3000 steps. opencv_benchmark.cpp prints the long run.
+// the asymmetry that rounding leaves in its covariance grows, to between 3e-6 of the covariance's
+// size at the small size and 1e-3 at the large by step 1000. By step 2000 its spatial estimates have
+// diverged, while EmrysFilter's stays within 2e-13 of its own estimate in long double; with
+// OpenCV's covariance mirrored after each update, the two agree to rounding over 3000 steps.
+// opencv_benchmark.cpp prints the long run.
 TYPED_TEST(RangingOpenCvTest, ImplementationsAgree)
 {
     using P = typename TypeParam::Problem;
@@ -70,8 +70,8 @@ class RangingOpenCvDisagreementTest : public ::testing::Test
 TYPED_TEST_SUITE(RangingOpenCvDisagreementTest, Ranging::OpenCvDisagreementCases);
 
 // In float the pair is timed with a mark, since over the same 300 steps only OpenCV's EKF strays
-// from the double estimate (disagreement.h): by 2e-4 to 2e-3 relative in the mean and 4e-3 to 2e-2
-// in the covariance, where EmrysFilter's float EKF stays within 3e-5. The cause is its solve for
+// from the double estimate (disagreement.h): by 1e-4 to 2e-3 relative in the mean and 1e-3 to 2e-2
+// in the covariance, where EmrysFilter's float EKF stays within 5e-5. The cause is its solve for
 // the gain by a singular value decomposition of an innovation covariance that its unmirrored
 // covariance leaves asymmetric: a copy of correct()'s arithmetic that solves by Cholesky instead
 // stays within 1e-5 at every size, and so does OpenCV's own correct() to 4e-5 when the covariance
