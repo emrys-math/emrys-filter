@@ -132,10 +132,10 @@ public:
     }
 
     /** Constructs an InfoGaussianParams about \a reference, with the lower triangle of
-     * \a infoMatrix as the precision and \a infoVector as \f$ \eta \f$, moving any
+     * \a infoMatrix, a matrix or a diagonal, as the precision and \a infoVector as \f$ \eta \f$, moving any
      * passed as an rvalue of the stored type, in a default space resized to fit them.
      */
-    template <MatrixExpression Reference, MatrixExpression Matrix, MatrixExpression Vector>
+    template <MatrixExpression Reference, CovarianceExpression Matrix, MatrixExpression Vector>
         requires internal::SizedByLength<Space_>
     InfoGaussianParams(Reference && reference, Matrix && infoMatrix, Vector && infoVector)
         : m_reference{std::forward<Reference>(reference)}
@@ -148,7 +148,7 @@ public:
     /** InfoGaussianParams(reference, infoMatrix, infoVector) in \a space, which is
      * resized to fit them if it has one resizable block.
      */
-    template <MatrixExpression Reference, MatrixExpression Matrix, MatrixExpression Vector>
+    template <MatrixExpression Reference, CovarianceExpression Matrix, MatrixExpression Vector>
     InfoGaussianParams(Space_ space, Reference && reference, Matrix && infoMatrix, Vector && infoVector)
         : m_reference{std::forward<Reference>(reference)}
         , m_infoMatrix{std::forward<Matrix>(infoMatrix)}
@@ -236,14 +236,14 @@ public:
         return *this;
     }
 
-    /** Constructs the zero-mean %Gaussian whose precision is the lower triangle of \a given, in a default space
-     * sized by it (decisions.md [zero-mean-gaussians]), about the space's identity() with a zero information vector,
-     * as GaussianParams(Given &&) has the mean; or of a Variance or a StandardDeviation, whose precision is the
-     * diagonal of the inverse variances, each of which must be positive. A covariance is converted by toInfo(), since
-     * its inverse can fail.
+    /** Constructs the zero-mean %Gaussian whose precision is the lower triangle of \a given, or a diagonal, in a
+     * default space sized by it (decisions.md [zero-mean-gaussians]), about the space's identity() with a zero
+     * information vector, as GaussianParams(Given &&) has the mean; or of a Variance or a StandardDeviation, whose
+     * precision is the diagonal of the inverse variances, each of which must be positive. A covariance is converted by
+     * toInfo(), since its inverse can fail.
      */
     template <typename Given>
-        requires(MatrixExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
+        requires(CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
     explicit InfoGaussianParams(Given && given)
         : InfoGaussianParams{std::in_place, internal::spaceFittedTo<Space_>(given), std::forward<Given>(given)}
     {}
@@ -252,7 +252,7 @@ public:
      * (see InfoGaussianParams(Given &&)).
      */
     template <typename Given>
-        requires MatrixExpression<Given> || internal::ZeroMeanSpread<Given>
+        requires CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>
     InfoGaussianParams(Space_ space, Given && given)
         : InfoGaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
     {}

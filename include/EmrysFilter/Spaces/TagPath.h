@@ -22,6 +22,7 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Multiply.h>
+#include <EmrysFilter/Core/ScaledIdentity.h>
 #include <EmrysFilter/Spaces/Composite.h>
 #include <EmrysFilter/Spaces/Coordinates.h>
 #include <EmrysFilter/Spaces/Group.h>
@@ -602,6 +603,29 @@ struct HeldOf<X>
 {
     /** The plain diagonal matrix. */
     using type = typename std::remove_cvref_t<X>::PlainObject;
+};
+
+/** A scaled identity given as a matrix expression, <tt>s * Matrix::Identity()</tt>, held as the ScaledIdentity it is,
+ * so that what reads it knows from the type that it is diagonal with equal entries (decisions.md [diagonal-noise]).
+ */
+template <typename X>
+    requires MatrixExpression<X> && SquareScaledIdentity<X>
+struct HeldOf<X>
+{
+    /** The scaled identity. */
+    using type = ScaledIdentity<
+        typename std::remove_cvref_t<X>::Scalar,
+        std::remove_cvref_t<X>::RowsAtCompileTime,
+        std::remove_cvref_t<X>::RowsAtCompileTime>;
+};
+
+/** A ScaledIdentity, itself. */
+template <typename X>
+    requires DiagonalExpression<X> && isScaledIdentity<std::remove_cvref_t<X>>
+struct HeldOf<X>
+{
+    /** The scaled identity. */
+    using type = std::remove_cvref_t<X>;
 };
 
 /** \a value placed on the repetitions that \a Selection selects of the repeated block the path

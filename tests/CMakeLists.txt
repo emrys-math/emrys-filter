@@ -284,6 +284,7 @@ if(EMRYS_FILTER_TEST_SHARD_models_2)
   emrys_filter_unit_tests(emrys_filter_model_tests_2
     Models/measurement_model.cpp
     Models/diagonal_noise.cpp
+    Models/equal_noise.cpp
     Models/zero_mean_noise.cpp
     Models/adaptive_noise.cpp
     Models/diagonal_noise_filters.cpp

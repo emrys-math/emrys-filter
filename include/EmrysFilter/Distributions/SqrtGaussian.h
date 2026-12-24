@@ -143,10 +143,10 @@ public:
         m_root.setZero(differenceDimension(), differenceDimension());
     }
 
-    /** Constructs a SqrtGaussianParams from \a mean and the lower triangle of \a root, moving
-     * either one passed as an rvalue of the stored type, in a default space resized to fit them.
+    /** Constructs a SqrtGaussianParams from \a mean and the lower triangle of \a root, a matrix or a
+     * diagonal, moving either one passed as an rvalue of the stored type, in a default space resized to fit them.
      */
-    template <MatrixExpression Mean, MatrixExpression Root>
+    template <MatrixExpression Mean, CovarianceExpression Root>
         requires internal::SizedByLength<Space_>
     SqrtGaussianParams(Mean && mean, Root && root)
         : m_mean{std::forward<Mean>(mean)}
@@ -158,7 +158,7 @@ public:
     /** SqrtGaussianParams(mean, root) in \a space, which is resized to fit them if it has one
      * resizable block.
      */
-    template <MatrixExpression Mean, MatrixExpression Root>
+    template <MatrixExpression Mean, CovarianceExpression Root>
     SqrtGaussianParams(Space_ space, Mean && mean, Root && root)
         : m_mean{std::forward<Mean>(mean)}
         , m_root{std::forward<Root>(root)}
@@ -168,12 +168,13 @@ public:
     }
 
     /** Constructs the zero-mean %Gaussian whose root is \a given, in a default space sized by it (decisions.md
-     * [zero-mean-gaussians]): the lower triangle of a matrix, or a Variance or a StandardDeviation, whose root is the
-     * diagonal of its standard deviations, a StandardDeviation's as given. The mean is the space's identity(), as
-     * GaussianParams(Given &&) has it. A covariance is converted by toSqrt(), since its factorization can fail.
+     * [zero-mean-gaussians]): the lower triangle of a matrix, a diagonal, or a Variance or a StandardDeviation, whose
+     * root is the diagonal of its standard deviations, a StandardDeviation's as given. The mean is the space's
+     * identity(), as GaussianParams(Given &&) has it. A covariance is converted by toSqrt(), since its factorization
+     * can fail.
      */
     template <typename Given>
-        requires(MatrixExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
+        requires(CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
     explicit SqrtGaussianParams(Given && given)
         : SqrtGaussianParams{std::in_place, internal::spaceFittedTo<Space_>(given), std::forward<Given>(given)}
     {}
@@ -182,7 +183,7 @@ public:
      * (see SqrtGaussianParams(Given &&)).
      */
     template <typename Given>
-        requires MatrixExpression<Given> || internal::ZeroMeanSpread<Given>
+        requires CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>
     SqrtGaussianParams(Space_ space, Given && given)
         : SqrtGaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
     {}

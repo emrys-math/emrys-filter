@@ -174,13 +174,14 @@ public:
     }
 
     /** Constructs the zero-mean %Gaussian of the factors \a given, in a default space sized by them (decisions.md
-     * [zero-mean-gaussians]); or of a Variance or a StandardDeviation, with \f$ U = I \f$ and \f$ D \f$ the
-     * variances. The mean is the space's identity(), as GaussianParams(Given &&) has it. A covariance is factorized by
-     * toUd(), which can fail.
+     * [zero-mean-gaussians]); or of a Variance or a StandardDeviation, or of a covariance that is diagonal by
+     * its type, <tt>v.asDiagonal()</tt> or <tt>s * Matrix::Identity()</tt>, with \f$ U = I \f$ and \f$ D \f$ the
+     * variances. The mean is the space's identity(), as GaussianParams(Given &&) has it. Any other covariance is
+     * factorized by toUd(), which can fail.
      */
     template <typename Given>
         requires(std::same_as<std::remove_cvref_t<Given>, UdType> || internal::ZeroMeanSpread<Given>
-                 || internal::BareVector<Given>)
+                 || internal::DiagonalCovariance<Given> || internal::BareVector<Given>)
              && internal::SizedByLength<Space_>
     explicit UdGaussianParams(Given && given)
         : UdGaussianParams{std::in_place, internal::spaceFittedTo<Space_>(given), std::forward<Given>(given)}
@@ -191,23 +192,23 @@ public:
      */
     template <typename Given>
         requires std::same_as<std::remove_cvref_t<Given>, UdType> || internal::ZeroMeanSpread<Given>
-              || internal::BareVector<Given>
+              || internal::DiagonalCovariance<Given> || internal::BareVector<Given>
     UdGaussianParams(Space_ space, Given && given)
         : UdGaussianParams{std::in_place, internal::fittedSpace(std::move(space), given), std::forward<Given>(given)}
     {}
 
     /** Constructs a UdGaussianParams from \a mean and \a spread, a Variance or a StandardDeviation of a scalar for
-     * every axis or a vector of one entry per axis, with \f$ U = I \f$ and \f$ D \f$ the variances, in a default space
-     * sized by the mean (decisions.md [zero-mean-gaussians]).
+     * every axis or a vector of one entry per axis, or a covariance that is diagonal by its type, with \f$ U = I \f$
+     * and \f$ D \f$ the variances, in a default space sized by the mean (decisions.md [zero-mean-gaussians]).
      */
-    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+    template <MatrixExpression Mean, internal::DiagonalSpread Spread>
         requires internal::SizedByLength<Space_>
     UdGaussianParams(Mean && mean, Spread const & spread)
         : UdGaussianParams{std::in_place, internal::spaceFittedToMean(Space_{}, mean), std::forward<Mean>(mean), spread}
     {}
 
     /** UdGaussianParams(mean, spread) in \a space, which is resized to fit the mean if it has one resizable block. */
-    template <MatrixExpression Mean, internal::VarianceArgument Spread>
+    template <MatrixExpression Mean, internal::DiagonalSpread Spread>
     UdGaussianParams(Space_ space, Mean && mean, Spread const & spread)
         : UdGaussianParams{
               std::in_place,
@@ -583,9 +584,9 @@ public:
 
 private:
 
-    /** \returns \a given, the only argument of a zero-mean %Gaussian, as its factors over \a n difference coordinates:
-     * factors forwarded as they are, and a Variance or a StandardDeviation as \f$ U = I \f$ and \f$ D \f$ its
-     * variances
+    /** \returns \a given, the only argument of a zero-mean %Gaussian or the one after a mean, as its factors over \a n
+     * difference coordinates: factors forwarded as they are, and a Variance, a StandardDeviation, or a diagonal
+     * covariance as \f$ U = I \f$ and \f$ D \f$ its variances
      */
     template <typename Given>
     [[nodiscard]] static decltype(auto)
@@ -602,6 +603,13 @@ private:
                     MaxDifferenceDimensionAtCompileTime>(given, n)
                     .diagonal()
             };
+        }
+        else if constexpr (internal::DiagonalCovariance<Given>)
+        {
+            EMRYS_FILTER_ASSERT(
+                given.rows() == n && given.cols() == n && "a covariance is square over the differences"
+            );
+            return UdType{MatrixType::Identity(n, n), DifferenceVectorType{given.diagonal()}};
         }
         else
         {

@@ -17,6 +17,7 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Multiply.h>
+#include <EmrysFilter/Core/ScaledIdentity.h>
 #include <EmrysFilter/Core/UdFactorization.h>
 #include <EmrysFilter/Core/Variance.h>
 #include <EmrysFilter/Spaces/Composite.h>
@@ -40,6 +41,16 @@ concept BareVector = MatrixExpression<T> && bool(std::remove_cvref_t<T>::IsVecto
  */
 template <typename T>
 concept ZeroMeanSpread = VarianceArgument<T> || std::floating_point<std::remove_cvref_t<T>>;
+
+/** Whether \a T, however qualified, is a covariance that is diagonal by its type: a diagonal, or a scaled identity
+ * given as a matrix expression. It is its own factor \f$ D \f$ in \f$ U D U^T \f$, with \f$ U = I \f$.
+ */
+template <typename T>
+concept DiagonalCovariance = DiagonalExpression<T> || ScaledIdentityExpression<T>;
+
+/** What UdGaussianParams takes after a mean: a Variance, a StandardDeviation, or a DiagonalCovariance. */
+template <typename T>
+concept DiagonalSpread = VarianceArgument<T> || DiagonalCovariance<T>;
 
 /** \returns true, and refuses at compile time \a T as the only argument of a zero-mean %Gaussian: a bare scalar, which
  * reads as a variance or a standard deviation alike, and a bare vector, which reads as a mean or as variances alike

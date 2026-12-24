@@ -73,11 +73,11 @@ fixModel(Noise const & noise)
 }  // namespace
 
 // Unplaced, a Variance or a StandardDeviation is the diagonal of its variances over the output's differences, a scalar
-// on every axis.
+// on every axis, which is held as a ScaledIdentity.
 TEST(ZeroMeanNoise, UnplacedIsTheDiagonalOfItsVariances)
 {
     auto const scalar = placeNoise(Linear<3>{}, additiveNoise(StandardDeviation{0.5}));
-    static_assert(std::is_same_v<decltype(scalar)::Distribution, Eigen::DiagonalMatrix<double, 3, 3>>);
+    static_assert(std::is_same_v<decltype(scalar)::Distribution, Emrys::internal::ScaledIdentity<double, 3, 3>>);
     EXPECT_EQ(scalar.distribution().diagonal(), Eigen::Vector3d::Constant(0.25));
 
     auto const vector = placeNoise(RangeBearing{}, additiveNoise(Variance{Eigen::Vector2f{0.04F, 0.0009F}}));

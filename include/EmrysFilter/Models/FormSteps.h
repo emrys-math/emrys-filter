@@ -24,6 +24,7 @@
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Multiply.h>
+#include <EmrysFilter/Core/ScaledIdentity.h>
 #include <EmrysFilter/Core/Solve.h>
 #include <EmrysFilter/Core/Triangularization.h>
 #include <EmrysFilter/Distributions/Component.h>
@@ -152,8 +153,9 @@ private:
  * everything in the innovation's covariance that \f$ H P H^T \f$ does not explain: the
  * measurement's additive noise, its input noise carried through the function, and the
  * linearization error a sigma-point method sees. The innovation's covariance is then
- * \f$ H P H^T + S_0 \f$. \f$ S_0 \f$ is an `Eigen::DiagonalMatrix` where the additive noise is diagonal and
- * nothing else adds to it, as by a linear method with no uncertain input of the call, and dense otherwise
+ * \f$ H P H^T + S_0 \f$. Where the additive noise is diagonal and nothing else adds to it, as by a
+ * linear method with no uncertain input of the call, \f$ S_0 \f$ is an `Eigen::DiagonalMatrix`, or an
+ * internal::ScaledIdentity where the noise is equal on every axis by its type; it is dense otherwise
  * (decisions.md [diagonal-noise]).
  *
  * \tparam Space            the state's space
@@ -226,6 +228,30 @@ inline constexpr bool hasDiagonalNoise = [] {
     }
 }();
 
+/** Whether the measurement \a R, resolved against a state's space, has additive noise that is equal on every axis by
+ * its type (decisions.md [diagonal-noise]).
+ */
+template <typename R>
+inline constexpr bool hasEqualNoise = [] {
+    if constexpr (hasDiagonalNoise<R>)
+    {
+        return isScaledIdentity<typename R::NoiseType::Distribution>;
+    }
+    else
+    {
+        return false;
+    }
+}();
+
+/** The diagonal \f$ S_0 \f$ in \a Scalar of the measurement \a R, whose noise is diagonal and nothing adds to it, over
+ * \a Size differences, at most \a MaxSize: a ScaledIdentity where the noise is one, and a diagonal matrix otherwise.
+ */
+template <typename R, typename Scalar, int Size, int MaxSize>
+using DiagonalNoiseOf = std::conditional_t<
+    hasEqualNoise<R>,
+    ScaledIdentity<Scalar, Size, MaxSize>,
+    Eigen::DiagonalMatrix<Scalar, Size, MaxSize>>;
+
 /** \returns the MeasurementLinearization of \a resolved, a measurement resolved against the
  * state's space \a space, over the blocks \a reads it reads, from the predicted measurement
  * \a predicted in \a measurementSpace, the Jacobian \a readJacobian in the blocks read, and the
@@ -263,7 +289,8 @@ assembleLinearization(
             Space,
             MeasurementSpace,
             Scalar,
-            Eigen::DiagonalMatrix<
+            DiagonalNoiseOf<
+                R,
                 Scalar,
                 Dense::NoiseMatrix::RowsAtCompileTime,
                 Dense::NoiseMatrix::MaxRowsAtCompileTime>>,
@@ -279,14 +306,25 @@ assembleLinearization(
         internal::uninitialized<MeasurementVector>(),
         InnovationVector{},
         Result::JacobianMatrix::Zero(m, n),
-        internal::uninitialized<NoiseMatrix>()
+        [&] {
+            if constexpr (isScaledIdentity<NoiseMatrix>)
+            {
+                return NoiseMatrix{Scalar(resolved.noise().distribution().scale()), m};
+            }
+            else
+            {
+                return internal::uninitialized<NoiseMatrix>();
+            }
+        }()
     };
     result.jacobian(Eigen::placeholders::all, reads.differenceIndices()) = readJacobian;
     if constexpr (Diagonal)
     {
-        auto const & noise = resolved.noise().distribution();
         result.predicted = predicted;
-        result.noise = NoiseMatrix{noise.diagonal().template cast<Scalar>()};
+        if constexpr (!isScaledIdentity<NoiseMatrix>)
+        {
+            result.noise = NoiseMatrix{resolved.noise().distribution().diagonal().template cast<Scalar>()};
+        }
     }
     else if constexpr (!R::HasAdditiveNoise)
     {
@@ -1122,6 +1160,17 @@ template <typename Scalar, int Size, int MaxSize>
 lowerNoiseRoot(Eigen::DiagonalMatrix<Scalar, Size, MaxSize> const & noise)
 {
     return Eigen::DiagonalMatrix<Scalar, Size, MaxSize>{noise.diagonal().cwiseMax(Scalar(0)).cwiseSqrt()};
+}
+
+/** \returns the root of the measurement noise \a noise, equal on every axis: its standard deviation times the identity,
+ * zero where the variance is (decisions.md [diagonal-noise])
+ */
+template <typename Scalar, int Size, int MaxSize>
+[[nodiscard]] ScaledIdentity<Scalar, Size, MaxSize>
+lowerNoiseRoot(ScaledIdentity<Scalar, Size, MaxSize> const & noise)
+{
+    Scalar const variance = noise.scale();
+    return {variance > Scalar(0) ? Scalar(Eigen::numext::sqrt(variance)) : Scalar(0), noise.rows()};
 }
 
 /** The reflections of the array form of the Kalman update (see foldIntoSqrt()): given the noise

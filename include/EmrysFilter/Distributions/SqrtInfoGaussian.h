@@ -123,10 +123,10 @@ public:
     }
 
     /** Constructs a SqrtInfoGaussianParams about \a reference, with the upper triangle of
-     * \a root as \f$ R \f$ and \a whitenedOffset as \f$ r \f$, moving any passed as an rvalue of
-     * the stored type, in a default space resized to fit them.
+     * \a root, a matrix or a diagonal, as \f$ R \f$ and \a whitenedOffset as \f$ r \f$, moving any passed as an rvalue
+     * of the stored type, in a default space resized to fit them.
      */
-    template <MatrixExpression Reference, MatrixExpression Root, MatrixExpression Offset>
+    template <MatrixExpression Reference, CovarianceExpression Root, MatrixExpression Offset>
         requires internal::SizedByLength<Space_>
     SqrtInfoGaussianParams(Reference && reference, Root && root, Offset && whitenedOffset)
         : m_reference{std::forward<Reference>(reference)}
@@ -139,7 +139,7 @@ public:
     /** SqrtInfoGaussianParams(reference, root, whitenedOffset) in \a space, which is
      * resized to fit them if it has one resizable block.
      */
-    template <MatrixExpression Reference, MatrixExpression Root, MatrixExpression Offset>
+    template <MatrixExpression Reference, CovarianceExpression Root, MatrixExpression Offset>
     SqrtInfoGaussianParams(Space_ space, Reference && reference, Root && root, Offset && whitenedOffset)
         : m_reference{std::forward<Reference>(reference)}
         , m_root{std::forward<Root>(root)}
@@ -149,14 +149,14 @@ public:
         fitSpace();
     }
 
-    /** Constructs the zero-mean %Gaussian whose root of the precision is the upper triangle of \a given, in a
-     * default space sized by it (decisions.md [zero-mean-gaussians]), about the space's identity() with a zero
+    /** Constructs the zero-mean %Gaussian whose root of the precision is the upper triangle of \a given, or a diagonal,
+     * in a default space sized by it (decisions.md [zero-mean-gaussians]), about the space's identity() with a zero
      * whitened offset, as GaussianParams(Given &&) has the mean; or of a Variance or a StandardDeviation, whose root is
      * the diagonal of the inverse standard deviations, each of which must be positive. A covariance is converted by
      * toSqrtInfo(), since its factorization can fail.
      */
     template <typename Given>
-        requires(MatrixExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
+        requires(CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>) && internal::SizedByLength<Space_>
     explicit SqrtInfoGaussianParams(Given && given)
         : SqrtInfoGaussianParams{std::in_place, internal::spaceFittedTo<Space_>(given), std::forward<Given>(given)}
     {}
@@ -165,7 +165,7 @@ public:
      * (see SqrtInfoGaussianParams(Given &&)).
      */
     template <typename Given>
-        requires MatrixExpression<Given> || internal::ZeroMeanSpread<Given>
+        requires CovarianceExpression<Given> || internal::ZeroMeanSpread<Given>
     SqrtInfoGaussianParams(Space_ space, Given && given)
         : SqrtInfoGaussianParams{
               std::in_place,

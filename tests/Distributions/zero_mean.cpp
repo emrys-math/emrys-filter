@@ -177,6 +177,49 @@ TEST(ZeroMeanGaussian, EachFormTakesItsOwnMatrix)
     );
 }
 
+// Each form takes its own matrix as a diagonal or as a scaled identity too, alone and after a mean or a reference
+// point, and holds what it holds for the dense matrix. The U-D form's is the covariance itself, which is its own D.
+TEST(ZeroMeanGaussian, EachFormTakesADiagonalAndAScaledIdentity)
+{
+    auto const entries = Eigen::Vector3d{1.0, 2.0, 4.0};
+    auto const mean = Eigen::Vector3d{1.0, -2.0, 3.0};
+    auto const zero = Eigen::Vector3d::Zero().eval();
+    auto const check = [&](auto const & given) {
+        Eigen::Matrix3d const dense = given;
+        EXPECT_EQ(covarianceOf(GaussianParams<Bias>{given}), dense);
+        EXPECT_EQ(covarianceOf(GaussianParams<Bias>{mean, given}), dense);
+        EXPECT_EQ(SqrtGaussianParams<Bias>{given}.root(), dense);
+        EXPECT_EQ((SqrtGaussianParams<Bias>{mean, given}.root()), dense);
+        EXPECT_EQ((SqrtGaussianParams<Bias>{Bias{}, mean, given}.root()), dense);
+        EXPECT_EQ(InfoGaussianParams<Bias>{given}.infoMatrix(), dense);
+        EXPECT_EQ((InfoGaussianParams<Bias>{mean, given, zero}.infoMatrix()), dense);
+        EXPECT_EQ((InfoGaussianParams<Bias>{Bias{}, mean, given, zero}.infoMatrix()), dense);
+        EXPECT_EQ(SqrtInfoGaussianParams<Bias>{given}.infoRoot(), dense);
+        EXPECT_EQ((SqrtInfoGaussianParams<Bias>{mean, given, zero}.infoRoot()), dense);
+        for (auto const & ud :
+             {UdGaussianParams<Bias>{given},
+              UdGaussianParams<Bias>{Bias{}, given},
+              UdGaussianParams<Bias>{mean, given},
+              UdGaussianParams<Bias>{Bias{}, mean, given}})
+        {
+            EXPECT_EQ(ud.ud().unitUpper, Eigen::Matrix3d::Identity());
+            EXPECT_EQ(ud.ud().diagonal, dense.diagonal());
+        }
+        EXPECT_EQ((UdGaussianParams<Bias>{mean, given}.mean()), mean);
+    };
+    check(entries.asDiagonal());
+    check(Eigen::DiagonalMatrix<double, 3>{entries});
+    check(0.25 * Eigen::Matrix3d::Identity());
+    check(Eigen::Matrix3d::Identity());
+
+    // A resizable space takes its size from either.
+    auto const fromDiagonal = InfoGaussianParams<Landmarks>{Eigen::VectorXd::Ones(5).asDiagonal()};
+    EXPECT_EQ(fromDiagonal.valueDimension(), 5);
+    auto const fromIdentity = UdGaussianParams<Landmarks>{2.0 * Eigen::MatrixXd::Identity(4, 4)};
+    EXPECT_EQ(fromIdentity.valueDimension(), 4);
+    EXPECT_EQ(covarianceOf(fromIdentity), Eigen::MatrixXd(2.0 * Eigen::MatrixXd::Identity(4, 4)));
+}
+
 // The mean is the identity of the space, the identity quaternion for an attitude; a resizable space takes its size from
 // a vector or a matrix, and from the space given with a scalar, in every form.
 TEST(ZeroMeanGaussian, TheMeanIsTheIdentityOfTheSpace)

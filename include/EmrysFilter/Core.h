@@ -41,6 +41,7 @@
 #include <EmrysFilter/Core/NumericError.h>
 #include <EmrysFilter/Core/Print.h>
 #include <EmrysFilter/Core/Resampling.h>
+#include <EmrysFilter/Core/ScaledIdentity.h>
 #include <EmrysFilter/Core/Solve.h>
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Time.h>

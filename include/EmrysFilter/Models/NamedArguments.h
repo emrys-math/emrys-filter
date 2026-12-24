@@ -20,6 +20,7 @@
 #include <EmrysFilter/Core/Forwarding.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
+#include <EmrysFilter/Core/ScaledIdentity.h>
 #include <EmrysFilter/Core/Variance.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Mixture.h>
@@ -2872,8 +2873,8 @@ checkNoiseFrame()
 /** \returns the additive noise \a noise placed in \a space, the output space instance, as one
  * AdditiveNoise over the whole space (decisions.md [diagonal-noise]): the unplaced distribution
  * itself, by reference; a diagonal covariance alone itself, by reference; a Variance or a StandardDeviation alone as
- * the diagonal of its variances over the space's differences; a dense covariance alone
- * as a zero-mean %Gaussian over the space's differences in a Linear space; parts that are all
+ * the diagonal of its variances over the space's differences, a ScaledIdentity for one of a scalar; a dense covariance
+ * alone as a zero-mean %Gaussian over the space's differences in a Linear space; parts that are all
  * diagonal covariances as the diagonal covariance they place together; or the Product of other
  * placed parts, each a distribution or a zero-mean %Gaussian of a covariance in its block's space,
  * as one %Gaussian over the space's differences in a Linear space
@@ -2889,11 +2890,23 @@ placeNoise(Space const & space, AdditiveNoise<Parts...> const & noise)
         using Differences = DifferenceSpace<Space>;
         constexpr int Rows = valueDimensionAtCompileTime<Differences>;
         constexpr int MaxRows = maxValueDimensionAtCompileTime<Differences>;
-        using Noise = Eigen::DiagonalMatrix<VarianceScalar<Given>, Rows, MaxRows>;
-        return AdditiveNoise<Noise>{diagonalFrom<DiagonalOf::variances, VarianceScalar<Given>, Rows, MaxRows>(
-            noise.distribution(),
-            differenceDimension(space)
-        )};
+        using Scalar = VarianceScalar<Given>;
+        if constexpr (holdsScalar<Given>)
+        {
+            using Noise = ScaledIdentity<Scalar, Rows, MaxRows>;
+            Scalar const spread = noise.distribution().value;
+            return AdditiveNoise<Noise>{
+                Noise{isStandardDeviation<Given> ? Scalar(spread * spread) : spread, differenceDimension(space)}
+            };
+        }
+        else
+        {
+            using Noise = Eigen::DiagonalMatrix<Scalar, Rows, MaxRows>;
+            return AdditiveNoise<Noise>{diagonalFrom<DiagonalOf::variances, Scalar, Rows, MaxRows>(
+                noise.distribution(),
+                differenceDimension(space)
+            )};
+        }
     }
     else if constexpr (AdditiveNoise<Parts...>::ZeroMean)
     {
@@ -3115,6 +3128,26 @@ struct DiagonalNoiseDensity
     }
 };
 
+/** The log-density of zero-mean noise that is equal on every axis, \f$ s I \f$, as DiagonalNoiseDensity gives a
+ * diagonal's, from one reciprocal and one logarithm whatever the size (decisions.md [diagonal-noise]).
+ */
+template <typename Scalar_>
+struct EqualNoiseDensity
+{
+    using Scalar = Scalar_;  ///< the scalar type
+
+    Scalar reciprocal;     ///< \f$ 1 / s \f$
+    Scalar logNormalizer;  ///< \f$ -\tfrac{m}{2} \left( \log 2\pi + \log s \right) \f$
+
+    /** \returns the log-density at the residual \a residual */
+    template <typename Derived>
+    [[nodiscard]] Scalar
+    logDensity(Eigen::MatrixBase<Derived> const & residual) const
+    {
+        return logNormalizer - Scalar(0.5) * reciprocal * residual.squaredNorm();
+    }
+};
+
 /** Whether \a T is a StudentT, additive noise that a %Gaussian filter conditions on by
  * methods::VariationalBayes and a filter that weights points by its density (decisions.md [adaptive-noise]).
  */
@@ -3146,9 +3179,9 @@ struct StudentTNoiseDensity
 
 /** \returns the density of \a noise, the distribution of a placed additive noise, factored once to
  * be evaluated at many residuals, as an object that converts to \c bool and reads through
- * <tt>-></tt>: for a diagonal covariance, the DiagonalNoiseDensity of its variances, or nothing
- * where one of them is not positive and finite; for a StudentT, its own density, factored when it
- * was created; for a %Gaussian, its toDensity()
+ * <tt>-></tt>: for a diagonal covariance, the DiagonalNoiseDensity of its variances, or the
+ * EqualNoiseDensity of a ScaledIdentity's one, or nothing where one of them is not positive and finite; for a StudentT,
+ * its own density, factored when it was created; for a %Gaussian, its toDensity()
  */
 template <typename Noise>
 [[nodiscard]] auto
@@ -3157,6 +3190,20 @@ noiseDensity(Noise const & noise)
     if constexpr (isStudentT<Noise>)
     {
         return std::optional<StudentTNoiseDensity<Noise>>{StudentTNoiseDensity<Noise>{noise}};
+    }
+    else if constexpr (isScaledIdentity<Noise>)
+    {
+        using Scalar = typename Noise::Scalar;
+        Scalar const variance = noise.scale();
+        auto result = std::optional<EqualNoiseDensity<Scalar>>{};
+        if (variance > Scalar(0) && isFinite(variance))
+        {
+            result.emplace(
+                Scalar(1) / variance,
+                Scalar(-0.5) * Scalar(noise.rows()) * (log2Pi<Scalar>() + Eigen::numext::log(variance))
+            );
+        }
+        return result;
     }
     else if constexpr (DiagonalExpression<Noise>)
     {

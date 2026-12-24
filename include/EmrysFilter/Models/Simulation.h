@@ -12,6 +12,7 @@
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Multiply.h>
+#include <EmrysFilter/Core/ScaledIdentity.h>
 #include <EmrysFilter/Core/Time.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Categorical.h>
@@ -64,7 +65,14 @@ template <typename Distribution, typename G>
 [[nodiscard]] auto
 drawMeasurementNoise(Distribution const & distribution, G & rng)
 {
-    if constexpr (DiagonalExpression<Distribution>)
+    if constexpr (isScaledIdentity<Distribution>)
+    {
+        using Vector = typename Distribution::PlainObject::DiagonalVectorType;
+        EMRYS_FILTER_ASSERT(distribution.scale() >= 0 && "the measurement's noise must factorize");
+        Vector const z = standardNormalVector<Vector>(distribution.rows(), rng);
+        return Vector{Eigen::numext::sqrt(distribution.scale()) * z};
+    }
+    else if constexpr (DiagonalExpression<Distribution>)
     {
         using Vector = typename Distribution::PlainObject::DiagonalVectorType;
         auto const & variances = distribution.diagonal();

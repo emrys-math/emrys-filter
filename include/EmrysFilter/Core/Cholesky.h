@@ -15,6 +15,7 @@
 
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Multiply.h>
+#include <EmrysFilter/Core/ScaledIdentity.h>
 
 namespace Emrys::internal
 {
@@ -605,6 +606,91 @@ private:
     bool m_positiveDefinite;  ///< whether every entry is greater than zero
 };
 
+/** The factorization of \f$ s I \f$, a ScaledIdentity, with the members of DiagonalFactorization: a solve divides by
+ * \f$ s \f$ and a whitening by its square root, each one division whatever the size (decisions.md [diagonal-noise]).
+ */
+template <typename Scalar_>
+class ScaledIdentityFactorization
+{
+public:
+
+    using Scalar = Scalar_;  ///< the scalar
+
+    /** Factorizes \a matrix. */
+    template <int Size, int MaxSize>
+    explicit ScaledIdentityFactorization(ScaledIdentity<Scalar, Size, MaxSize> const & matrix)
+        : m_variance{matrix.scale()}
+        , m_size{matrix.rows()}
+    {}
+
+    /** \returns whether \f$ s \f$ is greater than zero, or the matrix has no rows */
+    [[nodiscard]] bool
+    isPositiveDefinite() const
+    {
+        return m_variance > Scalar(0) || m_size == 0;
+    }
+
+    /** \returns the size of the matrix factorized */
+    [[nodiscard]] Eigen::Index
+    rows() const
+    {
+        return m_size;
+    }
+
+    /** \returns \f$ \log |s I| \f$ */
+    [[nodiscard]] Scalar
+    logDeterminant() const
+    {
+        EMRYS_FILTER_ASSERT(isPositiveDefinite() && "the matrix was not positive definite");
+        return m_size == 0 ? Scalar(0) : Scalar(Scalar(m_size) * Eigen::numext::log(m_variance));
+    }
+
+    /** \returns \f$ x^T x / s \f$ for the vector \a x */
+    template <typename Derived>
+    [[nodiscard]] Scalar
+    inverseQuadraticForm(Eigen::MatrixBase<Derived> const & x) const
+    {
+        EMRYS_FILTER_ASSERT(isPositiveDefinite() && "the matrix was not positive definite");
+        EMRYS_FILTER_ASSERT(x.cols() == 1 && x.rows() == rows());
+        return x.squaredNorm() / m_variance;
+    }
+
+    /** Overwrites \a matrix, \f$ B \f$, with \f$ B / s \f$. */
+    template <typename Derived>
+    void
+    solveInPlace(Eigen::MatrixBase<Derived> & matrix) const
+    {
+        EMRYS_FILTER_ASSERT(isPositiveDefinite() && "the matrix was not positive definite");
+        EMRYS_FILTER_ASSERT(matrix.rows() == rows());
+        matrix *= Scalar(1) / m_variance;
+    }
+
+    /** \returns \f$ B / s \f$ for the right-hand side \a rhs, \f$ B \f$ */
+    template <typename Rhs>
+    [[nodiscard]] typename Rhs::PlainObject
+    solve(Eigen::MatrixBase<Rhs> const & rhs) const
+    {
+        typename Rhs::PlainObject result = rhs;
+        solveInPlace(result);
+        return result;
+    }
+
+    /** Overwrites \a matrix, \f$ B \f$, with \f$ B / \sqrt{s} \f$. */
+    template <typename Derived>
+    void
+    whitenInPlace(Eigen::MatrixBase<Derived> & matrix) const
+    {
+        EMRYS_FILTER_ASSERT(isPositiveDefinite() && "the matrix was not positive definite");
+        EMRYS_FILTER_ASSERT(matrix.rows() == rows());
+        matrix *= Scalar(1) / Eigen::numext::sqrt(m_variance);
+    }
+
+private:
+
+    Scalar m_variance;    ///< \f$ s \f$
+    Eigen::Index m_size;  ///< the rows
+};
+
 /** \returns the factorization of \a matrix, a dense covariance, as a CholeskyFactorization of
  * \a Matrix
  */
@@ -623,6 +709,14 @@ template <typename Matrix, typename Derived>
 covarianceFactorization(Eigen::DiagonalBase<Derived> const & matrix)
 {
     return DiagonalFactorization<typename Derived::PlainObject::DiagonalVectorType>{matrix};
+}
+
+/** \returns the factorization of \a matrix, a covariance equal on every axis (decisions.md [diagonal-noise]) */
+template <typename Matrix, typename Scalar, int Size, int MaxSize>
+[[nodiscard]] ScaledIdentityFactorization<Scalar>
+covarianceFactorization(ScaledIdentity<Scalar, Size, MaxSize> const & matrix)
+{
+    return ScaledIdentityFactorization<Scalar>{matrix};
 }
 
 }  // namespace internal
