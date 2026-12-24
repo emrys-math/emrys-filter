@@ -1,10 +1,11 @@
 // One implementation of the ranging EKF on a Cortex-M, for the footprint table of claim 6
 // [embedded-builds]: the size of ../ranging/scenario.h that FOOTPRINT_SIZE names, 0 the small, 1 the middle, and 2 the
 // large, in float with the analytic Jacobian, stepped over a simulated run, by the implementation FOOTPRINT_FILTER
-// names: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form 4 EmrysFilter and 5
-// KFCore, with EmrysFilter's filters given the ranges' noise by its variances, as cycles.cpp gives them. 0 runs the
-// simulator alone at that size, which every program of the size shares, so that a filter's footprint is its program's
-// less that one's. A program passes when its estimate ends within 2 m of the true position, which each filter's does.
+// names: 1 EmrysFilter, 2 hand-coded Eigen, the benchmarks' EKF written with Eigen's LLT, 3 TinyEKF, and in U-D form 4
+// EmrysFilter and 5 KFCore, with EmrysFilter's filters given the ranges' noise by its variances, as cycles.cpp gives
+// them. 0 runs the simulator alone at that size, which every program of the size shares, so that a filter's footprint
+// is its program's less that one's. A program passes when its estimate ends within 2 m of the true position, which each
+// filter's does.
 
 #include "../ranging/scenario.h"
 #include "semihosting.h"
@@ -45,8 +46,8 @@ constexpr int Steps = 200;
 using Filter = Ranging::EmrysRanging<Problem, Ranging::Jacobian::Analytic, float>;
 constexpr char const * Name = "EmrysFilter";
 #elif FOOTPRINT_FILTER == 2
-using Filter = Ranging::EigenRanging<Problem, Ranging::Jacobian::Analytic, float>;
-constexpr char const * Name = "hand code";
+using Filter = Ranging::EigenRanging<Problem, Ranging::Jacobian::Analytic, float, Ranging::Factorization::EigenLlt>;
+constexpr char const * Name = "hand-coded Eigen";
 #elif FOOTPRINT_FILTER == 3
 using Filter = Ranging::TinyEkfRanging<Problem, float>;
 constexpr char const * Name = "TinyEKF";

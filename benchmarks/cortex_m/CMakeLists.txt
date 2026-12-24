@@ -1,8 +1,10 @@
 # The Cortex-M build [embedded-builds]: the ranging benchmark's float tests for the Cortex-M4F and
 # the Cortex-M7, with no heap, no exceptions, and no RTTI, run under QEMU or on a board, the code
-# size and stack use of the ranging EKF at each of its three sizes by each implementation, EmrysFilter, the hand-written Eigen
-# EKF, and TinyEKF, and of the ranging EKF in U-D form by EmrysFilter and KFCore, beside the
-# simulator they share, and on a board the cycles of a step of each (claim 6). A project of its own, built with the Arm GNU toolchain (arm-none-eabi.cmake):
+# size and stack use of the ranging EKF at each of its three sizes by each implementation,
+# EmrysFilter, hand-coded Eigen (the EKF written with Eigen's LLT), and TinyEKF, and of the ranging
+# EKF in U-D form by EmrysFilter and KFCore, beside the simulator they share, and on a board the
+# cycles of a step of each (claim 6). A project of its own, built with the Arm GNU toolchain
+# (arm-none-eabi.cmake):
 #
 #   cmake -S benchmarks/cortex_m -B build/cortex-m -G Ninja
 #   cmake --build build/cortex-m
@@ -172,7 +174,7 @@ endfunction()
 # The footprint programs, by the values of FOOTPRINT_FILTER and FOOTPRINT_SIZE that footprint.cpp
 # reads: each implementation, and the simulator alone, at each of the three sizes of
 # ../ranging/scenario.h.
-set(EMRYS_FOOTPRINT_PROGRAMS simulator emrysfilter hand tinyekf emrysfilter_ud kfcore)
+set(EMRYS_FOOTPRINT_PROGRAMS simulator emrysfilter eigen tinyekf emrysfilter_ud kfcore)
 set(EMRYS_FOOTPRINT_SIZES small middle large)
 
 set(footprint_arguments)
@@ -215,8 +217,8 @@ foreach(core IN LISTS EMRYS_CORES)
   endif()
 endforeach()
 
-# The cycles of a step per board, as Markdown tables with each median over the hand code's: runs
-# the cycles tests one at a time and merges their rows.
+# The cycles of a step per board, as Markdown tables with EmrysFilter's median over each other
+# implementation's: runs the cycles tests one at a time and merges their rows.
 if(EMRYS_CORTEX_M_TARGET STREQUAL "nucleo" AND EMRYS_RUNNER)
   add_custom_target(cycles
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/cycles.py ${CMAKE_CTEST_COMMAND}

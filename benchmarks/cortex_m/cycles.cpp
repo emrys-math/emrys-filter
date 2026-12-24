@@ -1,7 +1,7 @@
 // Cycles per step of the ranging EKF on a Cortex-M board, for claim 6 [embedded-builds]: the three sizes of
 // ../ranging/scenario.h in float with the analytic Jacobian, each stepped over the same
 // simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
-// does: 1 EmrysFilter, 2 the hand-written Eigen EKF of the benchmarks, 3 TinyEKF, and in U-D form
+// does: 1 EmrysFilter, 2 hand-coded Eigen, the benchmarks' EKF written with Eigen's LLT, 3 TinyEKF, and in U-D form
 // 4 EmrysFilter and 5 KFCore. EmrysFilter's filters are given the ranges' noise by its variances, as
 // KFCore takes it and as a user gives a diagonal noise (decisions.md [diagonal-noise]). Each
 // implementation is a program of its own, so that the code GCC makes of one, and where it puts it,
@@ -46,8 +46,8 @@ using Filter = Ranging::EmrysRanging<P, Jacobian::Analytic, float>;
 constexpr char const * Name = "EmrysFilter";
 #elif CYCLES_FILTER == 2
 template <typename P>
-using Filter = Ranging::EigenRanging<P, Jacobian::Analytic, float>;
-constexpr char const * Name = "hand code";
+using Filter = Ranging::EigenRanging<P, Jacobian::Analytic, float, Ranging::Factorization::EigenLlt>;
+constexpr char const * Name = "hand-coded Eigen";
 #elif CYCLES_FILTER == 3
 template <typename P>
 using Filter = Ranging::TinyEkfRanging<P, float>;

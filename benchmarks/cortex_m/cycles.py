@@ -1,6 +1,7 @@
 """Runs the Cortex-M cycles programs on the boards, one at a time, and prints each board's cycles
 per step as a Markdown table: each filter's least, median, and most cycles of a step, its median in
-microseconds, and its median over the hand code's.
+microseconds, and EmrysFilter's median over its median: EmrysFilter's EKF over hand-coded Eigen's and
+TinyEKF's, and EmrysFilter's U-D EKF over KFCore's.
 
 usage: cycles.py <ctest> <build dir> <core>...
 
@@ -12,8 +13,11 @@ import re
 import subprocess
 import sys
 
-# The programs in the order of the table's rows within a case, the hand code first as the reference.
-PROGRAMS = ["hand", "emrysfilter", "tinyekf", "emrysfilter_ud", "kfcore"]
+# The programs in the order of the table's rows within a case.
+PROGRAMS = ["emrysfilter", "eigen", "tinyekf", "emrysfilter_ud", "kfcore"]
+
+# The EmrysFilter program whose median is over each other program's.
+COMPARED_WITH = {"eigen": "emrysfilter", "tinyekf": "emrysfilter", "kfcore": "emrysfilter_ud"}
 
 
 def run(ctest, build_dir, name, core):
@@ -42,17 +46,18 @@ def main(arguments):
     ctest, build_dir, cores = arguments[0], arguments[1], arguments[2:]
     for core in cores:
         measured = {name: run(ctest, build_dir, name, core) for name in PROGRAMS}
-        print(measured["hand"][0])
+        print(measured["emrysfilter"][0])
         print()
-        print("| Case | Implementation | Least cycles | Median | Most | Median us | Median over the hand code's |")
+        print("| Case | Implementation | Least cycles | Median | Most | Median us | EmrysFilter over this |")
         print("|---|---|---:|---:|---:|---:|---:|")
-        cases = [row[0] for row in measured["hand"][1]]
+        cases = [row[0] for row in measured["emrysfilter"][1]]
         for case in cases:
             by_name = {name: next(row for row in measured[name][1] if row[0] == case) for name in PROGRAMS}
-            reference = int(by_name["hand"][3])
             for name in PROGRAMS:
                 row = by_name[name]
-                print("| " + " | ".join(row) + f" | {int(row[3]) / reference:.2f} |")
+                emrys = COMPARED_WITH.get(name)
+                ratio = f"{int(by_name[emrys][3]) / int(row[3]):.2f}" if emrys else ""
+                print("| " + " | ".join(row) + f" | {ratio} |")
         print()
 
 
