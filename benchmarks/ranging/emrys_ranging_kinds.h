@@ -11,7 +11,7 @@
 // methods::unscented() at alpha = 1, beta = 2, kappa = 0, the defaults of both libraries, with a
 // measurement model that reads the whole state, so that the sigma points spread over the whole
 // state as mherb/kalman's do; one that read only the position would spread fewer points with
-// other weights. Each is given the ranges' noise by its variances, as emrys_ranging.h is. Compare
+// other weights. Each is given the ranges' noise as one variance, as emrys_ranging.h is. Compare
 // mherb_ranging.h.
 
 #include "emrys_ranging.h"
@@ -31,8 +31,8 @@
 namespace Ranging
 {
 
-/// The ranging filter \a Kind with EmrysFilter at the size \a Problem in \a Scalar, given the ranges' noise by its
-/// variances.
+/// The ranging filter \a Kind with EmrysFilter at the size \a Problem in \a Scalar, given the ranges' noise as one
+/// variance.
 template <typename Problem, FilterKind Kind, typename Scalar = double>
 class EmrysRangingKind
 {
@@ -48,7 +48,7 @@ public:
 
     explicit EmrysRangingKind(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
-        , m_rangeNoise{rangeVariances<Scalar>(scenario)}
+        , m_rangeNoise{rangeVariance<Scalar>(scenario)}
         , m_filter{makeFilter(scenario)}
     {}
 
@@ -104,7 +104,7 @@ public:
                 Ranges r = (m_anchors.colwise() - p).colwise().norm().transpose();
                 return r;
             };
-            // Variances alone name no space, so the model names its output space.
+            // A variance alone names no space, so the model names its output space.
             auto const model = Emrys::measurementModel(
                 ranges,
                 Emrys::outputSpace(Emrys::Linear<AnchorCount>{}),
@@ -128,7 +128,7 @@ public:
                             (-(toAnchor.array().rowwise() / distances.transpose().array())).matrix().transpose();
                     }
                 };
-            // Variances alone name no space, so the model names its output space.
+            // A variance alone names no space, so the model names its output space.
             auto const model = Emrys::measurementModel(
                 withJacobian,
                 Emrys::writesJacobians(),
@@ -211,7 +211,7 @@ private:
     }
 
     Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;  ///< one anchor per column
-    RangeVariances<AnchorCount, Scalar> m_rangeNoise;         ///< independent noise on each range
+    Emrys::Variance<Scalar> m_rangeNoise;                     ///< independent noise on each range
     Filter m_filter;                                          ///< the filter
 };
 

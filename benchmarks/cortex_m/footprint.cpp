@@ -2,8 +2,8 @@
 // [embedded-builds]: the size of ../ranging/scenario.h that FOOTPRINT_SIZE names, 0 the small, 1 the middle, and 2 the
 // large, in float with the analytic Jacobian, stepped over a simulated run, by the implementation FOOTPRINT_FILTER
 // names: 1 EmrysFilter, 2 hand-coded Eigen, the benchmarks' EKF written with Eigen's LLT, 3 TinyEKF, and in U-D form 4
-// EmrysFilter and 5 KFCore, with EmrysFilter's filters given the ranges' noise by its variances, as cycles.cpp gives
-// them. 0 runs the simulator alone at that size, which every program of the size shares, so that a filter's footprint
+// EmrysFilter and 5 KFCore, with EmrysFilter's filters given the ranges' noise as one variance, as cycles.cpp gives
+// it. 0 runs the simulator alone at that size, which every program of the size shares, so that a filter's footprint
 // is its program's less that one's. A program passes when its estimate ends within 2 m of the true position, which each
 // filter's does.
 

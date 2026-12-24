@@ -2,15 +2,14 @@
 // ../ranging/scenario.h in float with the analytic Jacobian, each stepped over the same
 // simulated run by the implementation CYCLES_FILTER names, as footprint.cpp's FOOTPRINT_FILTER
 // does: 1 EmrysFilter, 2 hand-coded Eigen, the benchmarks' EKF written with Eigen's LLT, 3 TinyEKF, and in U-D form
-// 4 EmrysFilter and 5 KFCore. EmrysFilter's filters are given the ranges' noise by its variances, as
-// KFCore takes it and as a user gives a diagonal noise (decisions.md [diagonal-noise]). Each
-// implementation is a program of its own, so that the code GCC makes of one, and where it puts it,
-// does not depend on the others; cycles.py merges their rows. A step is a propagation and an update,
-// timed by the core's cycle counter (cycle_counter.h). The simulation runs first, in double, so none
-// of its cost is in a step. A board runs nothing else, so every step of a run is counted, the first
-// included, with its cold caches. The program prints a Markdown row per case of the least, median,
-// and most cycles of a step, and passes when the estimate ends within 2 m of the true position, as
-// footprint.cpp's does. QEMU does not model the counter, so the program runs on a board only.
+// 4 EmrysFilter and 5 KFCore. EmrysFilter's filters are given the ranges' noise as one variance, as a
+// user gives noise that is the same on every reading (decisions.md [zero-mean-gaussians]); KFCore takes its diagonal.
+// Each implementation is a program of its own, so that the code GCC makes of one, and where it puts it, does not depend
+// on the others; cycles.py merges their rows. A step is a propagation and an update, timed by the core's cycle counter
+// (cycle_counter.h). The simulation runs first, in double, so none of its cost is in a step. A board runs nothing else,
+// so every step of a run is counted, the first included, with its cold caches. The program prints a Markdown row per
+// case of the least, median, and most cycles of a step, and passes when the estimate ends within 2 m of the true
+// position, as footprint.cpp's does. QEMU does not model the counter, so the program runs on a board only.
 
 #include "../ranging/scenario.h"
 #include "board.h"

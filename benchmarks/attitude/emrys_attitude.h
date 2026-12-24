@@ -84,8 +84,8 @@ public:
     explicit EmrysAttitude(Scenario const & scenario)
         : m_gravity{scenario.gravity}
         , m_magneticField{scenario.magneticField}
-        , m_gravityNoise{noiseOf(scenario.gravityStdDev)}
-        , m_magneticNoise{noiseOf(scenario.magneticStdDev)}
+        , m_gravityNoise{scenario.gravityStdDev * scenario.gravityStdDev}
+        , m_magneticNoise{scenario.magneticStdDev * scenario.magneticStdDev}
         , m_filter{
               Model{makeModel(scenario), State{}, scenario.timeStep},
               Emrys::GaussianParams<State>{State{}, scenario.initialMean, scenario.initialCov}
@@ -130,18 +130,12 @@ private:
         double,
         Emrys::StepCaches::Noise | Emrys::StepCaches::Transition>;
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State>, Model>;
-    using Noise = Eigen::DiagonalMatrix<double, 3>;
-
-    /// Independent noise of standard deviation \a stdDev on each coordinate of a reading, given by
-    /// its variances, which the library keeps diagonal (decisions.md [diagonal-noise]).
-    [[nodiscard]] static Noise
-    noiseOf(double stdDev)
-    {
-        return Noise{Eigen::Vector3d::Constant(stdDev * stdDev)};
-    }
+    /// Independent noise of one variance on each coordinate of a reading, which the library holds as
+    /// a diagonal (decisions.md [zero-mean-gaussians]).
+    using Noise = Emrys::Variance<double>;
 
     /// The measurement of the attitude by the reading \a z of the world-frame unit vector \a
-    /// reference in the body frame. Variances alone name no space, so the measurement names its
+    /// reference in the body frame. A variance alone names no space, so the measurement names its
     /// output space.
     [[nodiscard]] auto
     measure(Eigen::Vector3d const & z, Eigen::Vector3d const & reference, Noise const & noise) const

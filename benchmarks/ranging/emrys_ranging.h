@@ -2,8 +2,8 @@
 
 // The ranging problem solved with EmrysFilter: an extended Kalman filter over a tagged state of position, velocity,
 // and, under constant acceleration, acceleration, with the library's kinematic process model and one measurement of
-// every anchor's range per step, in double or in float, given the ranges' noise by its variances, as a user gives a
-// diagonal noise. Compare eigen_ranging.h, the same filter written from scratch.
+// every anchor's range per step, in double or in float, given the ranges' noise as one variance, as a user gives noise
+// that is the same on every reading. Compare eigen_ranging.h, the same filter written from scratch.
 
 #include "scenario.h"
 
@@ -51,24 +51,19 @@ using MotionModelOf = std::conditional_t<
         Acceleration<Problem::Dimension>,
         Scalar>>;
 
-/// The ranges' independent noise, by its variances, which the library keeps diagonal, so that it
-/// adds the noise on the diagonal alone and neither factorizes it nor decorrelates the ranges by it
-/// (decisions.md [diagonal-noise]).
-template <int AnchorCount, typename Scalar>
-using RangeVariances = Eigen::DiagonalMatrix<Scalar, AnchorCount>;
-
-/// The ranges' noise of \a scenario in \a Scalar, by its variances.
+/// The ranges' independent noise of \a scenario in \a Scalar, as the one variance they share, which
+/// the library holds as a diagonal, so that it adds the noise on the diagonal alone and neither
+/// factorizes it nor decorrelates the ranges by it (decisions.md [zero-mean-gaussians],
+/// [diagonal-noise]).
 template <typename Scalar, int Dimension, int AnchorCount, Motion M>
-[[nodiscard]] RangeVariances<AnchorCount, Scalar>
-rangeVariances(Scenario<Dimension, AnchorCount, M> const & scenario)
+[[nodiscard]] Emrys::Variance<Scalar>
+rangeVariance(Scenario<Dimension, AnchorCount, M> const & scenario)
 {
-    return RangeVariances<AnchorCount, Scalar>{
-        Eigen::Matrix<Scalar, AnchorCount, 1>::Constant(Scalar(scenario.rangeStdDev * scenario.rangeStdDev))
-    };
+    return Emrys::Variance<Scalar>{Scalar(scenario.rangeStdDev * scenario.rangeStdDev)};
 }
 
 /// The ranging EKF with EmrysFilter at the size \a Problem in \a Scalar, linearizing the ranges as \a Kind says and
-/// given their noise by its variances.
+/// given their noise as one variance.
 template <typename Problem, Jacobian Kind, typename Scalar = double>
 class EmrysRanging
 {
@@ -82,7 +77,7 @@ public:
 
     explicit EmrysRanging(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
-        , m_rangeNoise{rangeVariances<Scalar>(scenario)}
+        , m_rangeNoise{rangeVariance<Scalar>(scenario)}
         , m_filter{
               StepModel{Model{Scalar(scenario.noiseDensity)}, State{}, Scalar(scenario.timeStep)},
               Emrys::GaussianParams<State, Scalar>{
@@ -165,8 +160,8 @@ private:
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State, Scalar>, StepModel>;
 
     /// The measurement model of the position by the function \a function, with \a calls, how it is
-    /// called, such as writesJacobians(). The model copies the variances, one per anchor. Variances
-    /// alone name no space, so the model names its output space.
+    /// called, such as writesJacobians(). The model copies the variance. A variance alone
+    /// names no space, so the model names its output space.
     template <typename Function, typename... Calls>
     [[nodiscard]] auto
     model(Function const & function, Calls const &... calls) const
@@ -181,7 +176,7 @@ private:
     }
 
     Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;  ///< one anchor per column
-    RangeVariances<AnchorCount, Scalar> m_rangeNoise;         ///< independent noise on each range
+    Emrys::Variance<Scalar> m_rangeNoise;                     ///< independent noise on each range
     Filter m_filter;                                          ///< the filter
 };
 

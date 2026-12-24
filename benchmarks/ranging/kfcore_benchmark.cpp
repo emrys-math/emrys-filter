@@ -1,9 +1,9 @@
 // The ranging benchmark against KFCore: times EmrysFilter's U-D EKF of emrys_ranging_kinds.h
 // against KFCore's of kfcore_ranging.h, at the three sizes of scenario.h, in
 // float, the only scalar KFCore has, with the analytic Jacobian, the only one it has, and reports
-// the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise by its
-// variances (decisions.md [diagonal-noise]), as every benchmark gives them, and as KFCore takes R by
-// its diagonal. KFCore is
+// the ratio of their time per propagate-update step, with EmrysFilter given the ranges' noise as one
+// variance (decisions.md [zero-mean-gaussians]), as every benchmark gives it, where KFCore takes the
+// diagonal of R. KFCore is
 // written for microcontrollers, where the claim it backs is measured in cycles
 // (docs/design/benchmarks.md, claim 6, benchmarks/cortex_m); this runner
 // is its desktop half (claim 9).

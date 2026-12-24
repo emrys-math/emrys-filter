@@ -13,7 +13,6 @@
 #include <numbers>
 #include <random>
 
-#include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Upkeep.h>
 #include <EmrysFilter/Distributions/ParticleSet.h>
 #include <EmrysFilter/Filters/ParticleFilter.h>
@@ -53,7 +52,7 @@ public:
         : m_anchors{scenario.anchors}
         , m_rangeVariance{scenario.rangeStdDev * scenario.rangeStdDev}
         , m_logNormalizer{-0.5 * AnchorCount * std::log(2 * std::numbers::pi * m_rangeVariance)}
-        , m_rangeNoise{Ranges::Zero(), RangeMatrix{m_rangeVariance * RangeMatrix::Identity()}}
+        , m_rangeNoise{m_rangeVariance}
         , m_filter{Model{Motion{scenario.noiseDensity}, State{}, scenario.timeStep}, makeParticles(initial)}
         , m_rng{seed}
     {}
@@ -70,8 +69,7 @@ public:
     void
     update(Ranges const & z)
     {
-        // The ranges h(p), generic in their scalar. The model refers to the anchors and the noise,
-        // which outlive it.
+        // The ranges h(p), generic in their scalar. The model refers to the anchors, which outlive it.
         auto const ranges = [&]<typename T>(auto const & inSpace, auto const &, auto const & x) {
             Eigen::Matrix<T, Dimension, 1> const position = Emrys::block<Position<Dimension>>(inSpace, x);
             return Eigen::Matrix<T, AnchorCount, 1>{
@@ -79,7 +77,7 @@ public:
             };
         };
         auto const reads = Emrys::reads(Emrys::path<Position<Dimension>>);
-        auto const noise = Emrys::additiveNoise(std::cref(m_rangeNoise));
+        auto const noise = Emrys::additiveNoise(m_rangeNoise);
         if constexpr (Kind == Likelihood::Batched)
         {
             // Every particle's ranges in one call, a row per anchor, the particles the columns of X;
@@ -139,7 +137,6 @@ public:
 
 private:
 
-    using RangeMatrix = Eigen::Matrix<double, AnchorCount, AnchorCount>;
     using Motion = Emrys::ConstantVelocity<Position<Dimension>, Velocity<Dimension>>;
     /// The fixed step, with the factor of its noise, which the particle filter adds the noise through.
     using Model = Emrys::FixedStepModel<
@@ -159,12 +156,12 @@ private:
         return particles;
     }
 
-    typename ScenarioType::Anchors m_anchors;                        ///< one anchor per column
-    double m_rangeVariance;                                          ///< the variance of each range
-    double m_logNormalizer;                                          ///< the log of the ranges' density's normalizer
-    Emrys::GaussianParams<Emrys::Linear<AnchorCount>> m_rangeNoise;  ///< independent noise on each range
-    Filter m_filter;                                                 ///< the filter
-    std::mt19937_64 m_rng;                                           ///< draws the noise and the resampling offset
+    typename ScenarioType::Anchors m_anchors;  ///< one anchor per column
+    double m_rangeVariance;                    ///< the variance of each range
+    double m_logNormalizer;                    ///< the log of the ranges' density's normalizer
+    Emrys::Variance<double> m_rangeNoise;      ///< independent noise on each range, held as a diagonal
+    Filter m_filter;                           ///< the filter
+    std::mt19937_64 m_rng;                     ///< draws the noise and the resampling offset
 };
 
 }  // namespace Particles

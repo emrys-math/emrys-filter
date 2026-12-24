@@ -3,7 +3,7 @@
 // The ranging problem solved from scratch in plain Eigen, as a careful user would write it [benchmarks]:
 // fixed sizes, Eigen's lazy products as the library's multiply() takes them, scratch left
 // uninitialized where it is written before it is read, only the position columns of the covariance in the update,
-// fixed-size derivative vectors for autodiff, the ranges' noise R held by its variances and added
+// fixed-size derivative vectors for autodiff, the ranges' noise R held as one variance and added
 // to the diagonal of H Pxy as the library adds a diagonal noise, and the library's covariance update form
 // and factorization (P - K Pxy^T on a covariance mirrored from its lower triangle, with a Cholesky
 // factorization of S without square roots, by whole columns, and the gain by substitution), so the two agree to
@@ -42,7 +42,7 @@ public:
 
     explicit EigenRanging(ScenarioType const & scenario)
         : m_anchors{scenario.anchors.template cast<Scalar>()}
-        , m_rangeVariances{Ranges::Constant(Scalar(scenario.rangeStdDev * scenario.rangeStdDev))}
+        , m_rangeVariance{Scalar(scenario.rangeStdDev * scenario.rangeStdDev)}
         , m_transition{transitionOf<Scalar>(scenario)}
         , m_processNoise{processNoiseOf<Scalar>(scenario)}
         , m_mean{scenario.initialMean.template cast<Scalar>()}
@@ -101,11 +101,11 @@ public:
         // Pxy = P H^T, where H is h's Jacobian padded with zero columns for the other blocks.
         Eigen::Matrix<Scalar, StateSize, AnchorCount> cross;
         cross.noalias() = product(m_cov.template leftCols<Dimension>(), h.transpose());
-        // S = H Pxy + R, with R's variances added to the diagonal alone, as the library adds a
+        // S = H Pxy + R, with R's variance added to the diagonal alone, as the library adds a
         // diagonal noise.
         RangeMatrix innovationCov;
         innovationCov.noalias() = product(h, cross.template topRows<Dimension>());
-        innovationCov.diagonal() += m_rangeVariances;
+        innovationCov.diagonal().array() += m_rangeVariance;
 
         Eigen::Matrix<Scalar, StateSize, AnchorCount> gain;
         if constexpr (F == Factorization::EigenLlt)
@@ -259,7 +259,7 @@ private:
     }
 
     Eigen::Matrix<Scalar, Dimension, AnchorCount> m_anchors;  ///< one anchor per column
-    Ranges m_rangeVariances;                                  ///< the ranges' noise R, by its variances
+    Scalar m_rangeVariance;                                   ///< the variance of each range
     StateMatrix m_transition;                                 ///< F over the step
     StateMatrix m_processNoise;                               ///< Q over the step
     StateVector m_mean;                                       ///< the estimate's mean

@@ -56,9 +56,10 @@ makeModel(Scenario const & scenario)
     ));
 }
 
-/// The measurement model of the landmark at \a landmark seen from the body, with noise of covariance \a noise.
+/// The measurement model of the landmark at \a landmark seen from the body, with independent noise of the variance
+/// \a noise on each coordinate, which the library holds as a diagonal (decisions.md [zero-mean-gaussians]).
 [[nodiscard]] inline auto
-sightingOf(Eigen::Vector3d const & landmark, Eigen::Matrix3d const & noise)
+sightingOf(Eigen::Vector3d const & landmark, Emrys::Variance<double> const & noise)
 {
     return Emrys::observedInLocal<Body>(
         landmark,
@@ -122,7 +123,8 @@ private:
         double,
         Emrys::StepCaches::Noise>;
     using Filter = Emrys::KalmanFilter<Emrys::Gaussian<State>, Model>;
-    using SightingModel = decltype(sightingOf(std::declval<Eigen::Vector3d>(), std::declval<Eigen::Matrix3d>()));
+    using SightingModel =
+        decltype(sightingOf(std::declval<Eigen::Vector3d>(), std::declval<Emrys::Variance<double>>()));
 
     /// \a scenario's initial covariance, given over differences in the body frame, over the world frame's: turned by
     /// the adjoint of the initial pose.
@@ -137,7 +139,7 @@ private:
     [[nodiscard]] static std::array<SightingModel, LandmarkCount>
     sightingsOf(Scenario const & scenario)
     {
-        Eigen::Matrix3d const noise = scenario.sightingStdDev * scenario.sightingStdDev * Eigen::Matrix3d::Identity();
+        Emrys::Variance const noise{scenario.sightingStdDev * scenario.sightingStdDev};
         return [&]<std::size_t... I>(std::index_sequence<I...>) {
             return std::array<SightingModel, LandmarkCount>{sightingOf(scenario.landmarks[I], noise)...};
         }(std::make_index_sequence<LandmarkCount>{});
