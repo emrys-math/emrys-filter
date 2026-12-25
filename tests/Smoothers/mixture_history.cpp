@@ -30,7 +30,6 @@
 
 using Emrys::additiveNoise;
 using Emrys::Composite;
-using Emrys::Gaussian;
 using Emrys::GaussianHistory;
 using Emrys::GaussianMixtureFilter;
 using Emrys::GaussianMixtureHistory;

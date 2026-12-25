@@ -27,7 +27,6 @@
 using Emrys::additiveNoise;
 using Emrys::block;
 using Emrys::Composite;
-using Emrys::Constant;
 using Emrys::GaussianMixtureParams;
 using Emrys::GaussianParams;
 using Emrys::Linear;
@@ -39,7 +38,6 @@ using Emrys::path;
 using Emrys::RadiansPi;
 using Emrys::reads;
 using Emrys::ScalarOf;
-using Emrys::Zero;
 
 namespace methods = Emrys::methods;
 using namespace EmrysTest::Models;

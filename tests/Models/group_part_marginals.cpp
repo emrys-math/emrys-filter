@@ -23,7 +23,6 @@
 #include <cmath>
 #include <numbers>
 
-using Emrys::block;
 using Emrys::Composite;
 using Emrys::GaussianParams;
 using Emrys::PoseGroup;

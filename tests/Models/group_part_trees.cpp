@@ -29,7 +29,6 @@ using Emrys::path;
 using Emrys::PoseGroup;
 using Emrys::UnitQuaternion;
 
-namespace methods = Emrys::methods;
 using namespace EmrysTest::GroupParts;
 
 namespace

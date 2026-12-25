@@ -49,6 +49,7 @@ template <typename Piece>
 [[nodiscard]] Piece const &
 unweighted(Piece const & piece)
 {
+    // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): the identity case of the overloads
     return piece;
 }
 

@@ -25,7 +25,6 @@
 #include <type_traits>
 
 using Emrys::additiveNoise;
-using Emrys::block;
 using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::Constant;
@@ -38,7 +37,6 @@ using Emrys::path;
 using Emrys::RandomWalk;
 using Emrys::reads;
 using Emrys::TagPath;
-using Emrys::Zero;
 
 namespace methods = Emrys::methods;
 using namespace EmrysTest::Models;

@@ -1199,8 +1199,8 @@ private:
     {
         Scalar logWeight = 0;                                       ///< the cell's log-probability
         GaussianParams<typename Grid_::PinnedSpace, Scalar> block;  ///< the block propagated, factorized
-        RestMoments rest;  ///< the rest's propagated mean, and its covariance given the block
-        BlockGain gain;    ///< how the block's offset from its mean moves the rest's mean
+        RestMoments rest{};  ///< the rest's propagated mean, and its covariance given the block
+        BlockGain gain{};    ///< how the block's offset from its mean moves the rest's mean
 
         /** \returns the log of the cell's probability times the density at \a center of the block propagated from it;
          * \f$ -\infty \f$ farther from its mean than where the density has fallen by the scalar's rounding, so that a

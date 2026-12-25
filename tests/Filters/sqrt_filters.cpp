@@ -41,7 +41,6 @@
 
 using namespace EmrysTest::FormFilters;
 using EmrysTest::SqrtFilters::expectBothMatchOverTheStep;
-using EmrysTest::SqrtFilters::expectBothMatchTheKalmanFilter;
 
 using Emrys::FixedStepModel;
 using Emrys::KalmanFilter;

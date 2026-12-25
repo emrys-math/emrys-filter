@@ -3083,7 +3083,7 @@ private:
         // this scope holds, and takes the state back: the step's result. \a fixed is the fixed-step model \a stepModel
         // was taken from, or nullptr, a parameter so that a branch it has no member for is not checked.
         auto const stepWithModel = [&](auto const & stepModel,
-                                       auto const & fixed) -> std::expected<void, NumericError> {
+                                       [[maybe_unused]] auto const & fixed) -> std::expected<void, NumericError> {
             auto carryingModel = std::apply(
                 [&borrowed = stepModel](auto const &... constant) {
                     return internal::borrowedBlockwise(borrowed, constant...);

@@ -28,8 +28,6 @@ using Emrys::toInfo;
 using Emrys::toSqrt;
 using Emrys::toSqrtInfo;
 
-namespace methods = Emrys::methods;
-
 namespace
 {
 

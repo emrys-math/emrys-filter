@@ -26,14 +26,12 @@
 #include "Models/model_methods_problem.h"
 #include "Models/models_problem.h"
 
-using Emrys::block;
 using Emrys::blockwise;
 using Emrys::Composite;
 using Emrys::Constant;
 using Emrys::ConstantVelocity;
 using Emrys::GaussianParams;
 using Emrys::Linear;
-using Emrys::logLikelihood;
 using Emrys::on;
 using Emrys::OuProcess;
 using Emrys::StationaryVariance;
