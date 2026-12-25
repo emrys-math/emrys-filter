@@ -10,6 +10,9 @@ Each entry gives its DOI as a link, `[doi:10.1109/78.978374](https://doi.org/10.
 
 Entries are in alphabetical order by first author.
 
+\anchor Ahmed2024
+N. Ahmed, L. Burks, K. Cabral, and A. B. Rose. Exact consistency tests for %Gaussian mixture filters using normalized deviation squared statistics. In *American Control Conference (ACC)*, pages 454–461, 2024. [doi:10.23919/ACC60939.2024.10644439](https://doi.org/10.23919/ACC60939.2024.10644439). The chi-squared test of a NEES or NIS formed from a mixture's mean and covariance is invalid (§II-B), and the statistic's distribution is a mixture of generalized chi-squared distributions, eq. (37). Free: [arXiv](https://arxiv.org/abs/2312.17420).
+
 \anchor Alspach1972
 D. L. Alspach and H. W. Sorenson. Nonlinear Bayesian estimation using %Gaussian sum approximations. *IEEE Transactions on Automatic Control*, 17(4):439–448, 1972. [doi:10.1109/tac.1972.1100034](https://doi.org/10.1109/tac.1972.1100034). The %Gaussian sum filter of §III: each component takes the extended Kalman filter's update and is reweighted by the likelihood of the measurement it predicts, eq. (3.3), and is propagated with its weight unchanged, eq. (3.4). MixtureFilter does both under any method, the extended Kalman filter's linearization among them. The paper's process noise as a %Gaussian sum, eqs. (3.5) to (3.7), is a switching model in the library, not a filter's propagation, and the merging and pruning it does at each stage are left to the caller (\ref Upkeep). No free copy found.
 
