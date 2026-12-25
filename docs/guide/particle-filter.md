@@ -373,7 +373,7 @@ auto const roughen = upkeep::roughen(rng);
 
 In a filter, updates pull the spread back, but not all the way: the 7 to 10% excess in §1's standard deviations is two roughenings in three steps. The usual correction is Liu and West's shrinkage: move each particle toward the weighted mean, $x_i \leftarrow a x_i + (1 - a) \bar x$ with $a = \sqrt{1 - s c}$, before adding the kernel draw, which leaves the mean and covariance unchanged in expectation while still breaking ties.
 
-> **Q10.** Should `Roughen` shrink toward the mean, so that it preserves the first two moments? As an option (`upkeep::roughen(.scale = s, .shrink = true)`), as a separate action (`Regularize{s}`), or as the default? The plain kernel is what the regularized particle filter literature describes, and inflation is a defensible guard against an overconfident filter, but it is a bias that grows with how often `WhenEss` fires, which the user doesn't control directly. I'd make shrinkage the default and keep the plain kernel as an option. Liu and West (2001) is not in the bibliography; it would need an entry before the code could cite it.
+> **Q10.** *Agreed: shrinkage is an option, and the plain kernel stays the default. How a call asks for it waits for #195, which decides how a call names its arguments; the spelling first proposed here was not valid C++.* Should `Roughen` shrink toward the mean, so that it preserves the first two moments? As an option of `upkeep::roughen()`, as a separate action (`Regularize{s}`), or as the default? The plain kernel is what the regularized particle filter literature describes, and inflation is a defensible guard against an overconfident filter, but it is a bias that grows with how often `WhenEss` fires, which the user doesn't control directly. I'd make shrinkage the default and keep the plain kernel as an option. Liu and West (2001) is not in the bibliography; it would need an entry before the code could cite it.
 
 `resample()` clears a stored bandwidth, so after a resample `Roughen` takes Silverman's rule of the cloud it moves unless a bandwidth was stored since. Roughening a Rao-Blackwellized particle state moves the particles and leaves their Gaussians, which rao-blackwellized-filters.md §9 covers.
 
@@ -516,7 +516,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 7. ~~Measurements whose scalar differs from the state's, now that models may (§4).~~ Decided [measurement-scalars]: refused at compile time, for now.
 8. ~~Allocation-free resamplers, or a narrower claim in `resample()` (§7).~~ Decided [allocation]: they take the set's scratch.
 9. ~~Systematic as the residual resampler's default remainder (§7).~~ Decided [residual-remainder]: stratified by default, multinomial and systematic as options.
-10. `Roughen` with Liu–West shrinkage, preserving the covariance (§8).
+10. `Roughen` with Liu–West shrinkage, preserving the covariance (§8). Agreed as an option; its spelling waits for #195.
 11. ~~A recursion for the particle filter, or [filters-and-recursions] scoped to component filters (§15).~~ Decided [particle-steps]: no recursion.
 12. ~~`update()` on weights that can't be normalized: reject rather than assert and dereference (§4).~~ Decided [update-outcomes]: return the `WeightError`.
 13. A particle filter's NIS: the predicted measurement's moments in `ParticleFilterUpdate`, a free function, or a test on the evidence (§4).
