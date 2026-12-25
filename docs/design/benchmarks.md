@@ -33,7 +33,7 @@ The suite this gives is small and stays small: three problems with hand-rolled c
 |---|---|---|---|---|---|
 | 1 | What the abstraction costs on a Kalman filter: the library's overhead, which it aims to keep near none | Ranging EKF, 2×2 | instructions and ns per step, over anchor count and state dimension | hand-rolled Eigen EKF | measured and published ([results](../benchmarks.md)), against hand-coded Eigen on every platform, and the overhead with Clang on Linux alone, since the fastest code differs from one compiler to another |
 | 2 | What a manifold state adds to that overhead | Attitude EKF, 2×2; invariant EKF on SE(3) | the same | hand-rolled multiplicative EKF; hand-rolled right-invariant EKF; sfwa/ukf's UKF, if the two can agree | measured and published ([results](../benchmarks.md)); the overhead is larger than the ranging EKF's at the larger sizes, and on SE(3) part of it is the frame the update works in (#191) |
-| 3 | What a sampled filter costs against the loop a user would write | Particle filter on the ranging problem | ns per particle-step | hand-rolled Eigen particle filter (sequential); pf's bootstrap filter | measured and published ([results](../benchmarks.md)); the batched likelihood at 24 measurements is #189; pf's pair is built and not yet measured |
+| 3 | What a sampled filter costs against the loop a user would write | Particle filter on the ranging problem | ns per particle-step | hand-rolled Eigen particle filter (sequential); pf's bootstrap filter | measured and published ([results](../benchmarks.md)); the batched likelihood at 24 measurements is #189; pf's Rao-Blackwellized filter is not paired yet, with #7 |
 | 4 | Each option has a known price | Options table on the ranging problem | ns per step relative to the plain EKF row | the library's own EKF | not built (section 4); its row of noise given by its variances was built and removed (#113) |
 | 5 | Composition is additive | Filters table on the ranging problem | ns per step relative to the EKF, divided by the component count | the library's own EKF | not started |
 | 6 | It fits and runs on a microcontroller | Footprint and cycles per step on Cortex-M4F and M7 | `.text`, `.data`, stack per function; cycles per step on a board | hand-rolled EKF and TinyEKF on the same target | measured and published ([results](../benchmarks.md)), the footprint and the cycles on a NUCLEO-F446RE and a NUCLEO-F767ZI, at the three sizes, with the U-D EKF and KFCore's beside the EKF; the ratios at 24 anchors are #189 |
@@ -155,7 +155,7 @@ The first measurement, on 2026-11-01, on an Intel Core of family 6, model 183 (R
 | 9 | already uses OpenCV | OpenCV's `cv::KalmanFilter` | measured; a sentence on the results page (Publication) |
 | 2 | has a quaternion state | sfwa/ukf | measured, marked: its update does not carry the covariance |
 | 2 | has a state on a Lie group | kalmanif | measured |
-| 3 | writes a particle filter | pf | built, to be measured, with #7 (section 3) |
+| 3 | writes a particle filter | pf | the bootstrap filter measured; the Rao-Blackwellized filter not started, with #7 (section 3) |
 | a fixed-gain filter's cost per step | writes control code for a robot | WPILib's `SteadyStateKalmanFilter` | not started, with #18 |
 | 3 | runs one on threads | beluga | not compared: no thread-scaling curve is measured (section 3) |
 | 6 and 9 | wants a UD filter in `float` on a microcontroller | KFCore | measured, on x86-64 and on the boards: its pair is `UdKalmanFilter` (below) |

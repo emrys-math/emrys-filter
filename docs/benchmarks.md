@@ -30,6 +30,7 @@ A ratio is EmrysFilter's cost divided by the other implementation's: below 1 Emr
 | KFCore, on Cortex-M at `-Os` | Ranging U-D EKF | 1.87–2.36 |
 | sfwa/ukf \* | Attitude UKF | 1.15 |
 | kalmanif | Right-invariant EKF on SE(3) | 1.00 |
+| pf | Particle filter, resampled at every step | 0.90–0.98 |
 
 | Overhead | Time per step |
 |---|---|
@@ -41,7 +42,7 @@ A ratio is EmrysFilter's cost divided by the other implementation's: below 1 Emr
 A range covers every case of its row, over the three sizes of the ranging problem and, unless the row says otherwise, `double` and `float`. The rows without a processor are with Clang on Linux; the Cortex-M rows are cycles per step in `float` on two boards. The particle filter is in both tables because one hand-written filter serves as both: it has no factorization to write two ways.
 
 - **Hand-coded Eigen.** On the ranging problem EmrysFilter's EKF takes less time than the EKF a careful user of Eigen writes, but with autodiff Jacobians in `float` at the smallest size. On the attitude problem and on SE(3) it takes more.
-- **Other libraries.** On the ranging problem EmrysFilter's step takes less time than that of each library measured, at every size, with Clang; [with MSVC](#with-msvc) the smallest size differs. The gap is smallest at 2D with 2 anchors, where its EKF and TinyEKF's take about as long. On the attitude UKF it takes more time than sfwa/ukf, whose UKF does less work, and on SE(3) as long as kalmanif.
+- **Other libraries.** On the ranging problem EmrysFilter's step takes less time than that of each library measured, at every size, with Clang; [with MSVC](#with-msvc) the smallest size differs, and the particle filter takes more time than pf's. The gap to the EKFs is smallest at 2D with 2 anchors, where EmrysFilter's EKF and TinyEKF's take about as long, and the gap to pf's particle filter is small at every size. On the attitude UKF it takes more time than sfwa/ukf, whose UKF does less work, and on SE(3) as long as kalmanif.
 - **Microcontrollers.** The optimization level decides. At `-O3` EmrysFilter's EKF takes fewer cycles than hand-coded Eigen's and TinyEKF's at every size, on both boards; at `-Os` it takes more than either. Its U-D EKF takes more cycles than KFCore's at `-Os`, and at `-O3` with 24 anchors.
 - **Compile time.** A benchmark's program compiles in 1.4–2.1 times the time of the same program in hand-coded Eigen.
 
@@ -179,6 +180,30 @@ KFCore's U-D filter is built as C and runs in `float` alone, so its pair is Emry
 
 The attitude UKF is EmrysFilter's `KalmanFilter` with `Unscented` over a `UnitQuaternion` in the Gibbs vector's chart, with sfwa/ukf's parameters, updated by both reference vectors at once.
 
+**Against pf** the filter is the bootstrap particle filter on the ranging problem, with systematic resampling at every step, since pf resamples on a schedule and not by the effective sample size; so these rows are not those of [hand-coded Eigen's](#particle-filter). The two sides, seeded alike, hold the same particles to 1e-9. pf's model is written as its users write it, a class that supplies the model as virtual functions, with the closed-form likelihood of the hand code; EmrysFilter takes the likelihood from the noise's density or from that closed form. Each range covers 1,000 and 10,000 particles: pf holds a step's working arrays on the stack, which at 100,000 needs more than a program has by default.
+
+| Time per particle and step, against pf | Linux | Windows, Clang | Windows, MSVC |
+|---|---|---|---|
+| The noise's likelihood, 2D, 2 | 0.90–0.91 | 0.97 | 1.11 |
+| The noise's likelihood, 3D, 6 | 0.97 | 0.94 | 1.08–1.10 |
+| The noise's likelihood, 3D, 24 | 0.97 | 0.90–0.91 | 1.01–1.02 |
+| Its own likelihood, 2D, 2 | 0.91 | 0.98–0.99 | 1.12 |
+| Its own likelihood, 3D, 6 | 0.98 | 0.95 | 1.05–1.07 |
+| Its own likelihood, 3D, 24 | 0.98 | 0.90–0.91 | 1.04–1.05 |
+
+| Per particle and step | 2D, 2 | 3D, 6 | 3D, 24 |
+|---|---|---|---|
+| EmrysFilter, Linux | 141–145 ns | 226–232 ns | 231–234 ns |
+| pf, Linux | 156–160 ns | 234–237 ns | 237–243 ns |
+| EmrysFilter, Windows, Clang | 56 ns | 79–81 ns | 92 ns |
+| pf, Windows, Clang | 57 ns | 84–85 ns | 101–103 ns |
+| EmrysFilter, Windows, MSVC | 65–66 ns | 96–100 ns | 117–121 ns |
+| pf, Windows, MSVC | 59 ns | 90–92 ns | 115–116 ns |
+| Instructions, the noise's likelihood | 0.82 | 0.89 | 0.90 |
+| Instructions, its own likelihood | 0.83 | 0.90 | 0.90 |
+
+On Linux most of each side's step is the normal draws, as it is against hand-coded Eigen. Instructions are counted at 1,000 particles.
+
 **Against OpenCV's `cv::KalmanFilter`** EmrysFilter's EKF takes 2 to 5% of OpenCV's time at every size and in either scalar, which is the cost of OpenCV's matrices sized at run time and of its singular value decomposition at each update. OpenCV's rows are left out of the tables, and of the summary.
 
 ## Overhead
@@ -315,7 +340,7 @@ Every pair but OpenCV's also builds with MSVC 19.52 (the `msvc-bench` preset, `/
 
 The attitude EKF takes 1.15 times hand-coded Eigen's time with analytic Jacobians and 1.15 with autodiff, and the right-invariant EKF 1.22 times. The particle filter's ratios are [above](#particle-filter).
 
-MSVC's steps are longer than Clang's on the same machine: EmrysFilter's at 2D with 2 anchors takes 94 ns against 43, in `double` with analytic Jacobians. Against the other libraries built by MSVC, EmrysFilter's EKF takes 1.30 times mherb/kalman's time at 2D with 2 anchors in `double` and 1.57 in `float`, and its UKF 1.05 and 1.31 times; at the other sizes, in the square-root forms, and against TinyEKF (0.22–0.84) and KFCore (0.62–0.75), EmrysFilter takes less. Its attitude UKF takes 1.16 times sfwa/ukf's, and its right-invariant EKF 0.74 times kalmanif's.
+MSVC's steps are longer than Clang's on the same machine: EmrysFilter's at 2D with 2 anchors takes 94 ns against 43, in `double` with analytic Jacobians. Against the other libraries built by MSVC, EmrysFilter's EKF takes 1.30 times mherb/kalman's time at 2D with 2 anchors in `double` and 1.57 in `float`, and its UKF 1.05 and 1.31 times; at the other sizes, in the square-root forms, and against TinyEKF (0.22–0.84) and KFCore (0.62–0.75), EmrysFilter takes less. Its attitude UKF takes 1.16 times sfwa/ukf's, and its right-invariant EKF 0.74 times kalmanif's. Its particle filter takes 1.01–1.12 times pf's time.
 
 ## The marked pairs
 
@@ -345,6 +370,7 @@ The findings below about a changed copy of a library, and about filters without 
 - **sfwa/ukf** (`da20332`, 2026-12-09) is paired on the attitude problem with EmrysFilter's UKF in its chart, the Gibbs vector, and with its parameters. Its update does not carry the covariance to the moved mean, as EmrysFilter's does, so the pair is marked, and its step does that much less work; carried by sfwa/ukf's own reset Jacobian, its covariance after an update is EmrysFilter's to rounding (`sfwa_agreement.cpp`). At the run's end its estimate is 0.009 of EmrysFilter's standard deviation from EmrysFilter's in the attitude and 0.012 in the bias.
 - **kalmanif** (`9a97a82`, 2023-04-13), over manif (`65166b3`, 2025-11-01), is paired on the invariant filter's problem and agrees to rounding, so it is not marked. Its README says: "kalmanif is very much a work in progress. As such, do not expect it to work out of the box, nor support your application. Do expect its API to change." Its own system model adds the noise before the step, so its side of the pair is a system model of the user's own with the problem's noise after it.
 - **KFCore** (`e57d028`) has its U-D filter built as C, in `float`; the pair agrees, so it is not marked.
+- **pf** (`a19f769`, 2026-10-14), with Boost.Math 1.93.0, which its resamplers include, agrees particle by particle, so it is not marked.
 
 ## Not measured yet
 
@@ -358,7 +384,7 @@ The findings below about a changed copy of a library, and about filters without 
 cmake --workflow --preset clang-bench   # or gcc-bench, msvc-bench
 ```
 
-This builds the runners in Release and runs them; each prints its table. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. Every number on this page is at the compiler's default inlining limits. With Clang, adding `-mllvm -inline-threshold=3000` to those flags inlines the library's larger step functions as well, which lowers EmrysFilter's counts and times far more than those of the filters written by hand ([installing](install.md) says why). To count instructions, on Linux:
+This builds the runners in Release and runs them; each prints its table. The runner against pf needs `-DEMRYS_FILTER_BENCHMARK_PF=ON` at configuration, since it fetches Boost.Math, a large archive. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. Every number on this page is at the compiler's default inlining limits. With Clang, adding `-mllvm -inline-threshold=3000` to those flags inlines the library's larger step functions as well, which lowers EmrysFilter's counts and times far more than those of the filters written by hand ([installing](install.md) says why). To count instructions, on Linux:
 
 ```sh
 valgrind --tool=callgrind --toggle-collect='*runSteps*' \
@@ -378,4 +404,4 @@ The Cortex-M programs are a project of their own, [benchmarks/cortex_m/](../benc
 - **Cycles on Cortex-M:** a NUCLEO-F446RE and a NUCLEO-F767ZI with ST-LINK firmware V2J49M36, the Arm GNU toolchain 15.3.Rel2 (GCC 15.3.1) under Windows 11, and OpenOCD 0.12.0.
 - **Compile time:** the same machine, Windows 11 with Clang 22.1.8 and MSVC 19.52, on the performance cores, and GCC 15.2 under Ubuntu 26.04 in WSL2.
 
-Every number was measured at `47fcf64f` on 2026-12-24, but for the findings that [The marked pairs](#the-marked-pairs) dates.
+Every number was measured at `47fcf64f` on 2026-12-24, but for those against pf, measured at `0337139b` on 2026-12-25, and the findings that [The marked pairs](#the-marked-pairs) dates.
