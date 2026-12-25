@@ -182,11 +182,6 @@ public:
         return centered * w.matrix().asDiagonal() * centered.transpose();
     }
 
-private:
-
-    static constexpr int StateSize = ScenarioType::StateSize;
-    using PositionVector = Eigen::Matrix<double, Dimension, 1>;
-
     /// A factor L with L L^T = \a a for a positive semidefinite \a a, as the library's
     /// internal::defaultRoot() computes it: the Cholesky factor, or where it fails P^T L D^{1/2}
     /// from a pivoted LDLT, with a negative pivot treated as zero.
@@ -241,6 +236,11 @@ private:
         lower *= d.asDiagonal();
         return ldlt.transpositionsP().transpose() * lower;
     }
+
+private:
+
+    static constexpr int StateSize = ScenarioType::StateSize;
+    using PositionVector = Eigen::Matrix<double, Dimension, 1>;
 
     typename ScenarioType::Anchors m_anchors;  ///< one anchor per column
     double m_rangeVariance;                    ///< the variance of each range

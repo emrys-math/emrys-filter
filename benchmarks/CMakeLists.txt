@@ -116,6 +116,32 @@ if(EMRYS_FILTER_BENCHMARK_KALMANIF)
   target_link_libraries(emrys_filter_kalmanif INTERFACE Eigen3::Eigen)
 endif()
 
+# pf, a particle filter library on Eigen, another implementation of the particle problem's bootstrap filter
+# (docs/design/benchmarks.md, section 3). It is fetched at a pinned commit, for the benchmarks alone, like mherb/kalman,
+# and only its headers are used, as system includes: its own CMakeLists.txt asks for Eigen 3.3 and links Catch2 to
+# whatever uses it. Its resamplers include Boost.Math, whose archive at a release is fetched too and used without the
+# rest of Boost, as BOOST_MATH_STANDALONE allows. That archive is tens of megabytes for one function that the filter
+# never calls, so the option is off by default.
+option(EMRYS_FILTER_BENCHMARK_PF "Build the particle benchmark against pf, which is fetched with Boost.Math" OFF)
+if(EMRYS_FILTER_BENCHMARK_PF)
+  FetchContent_Declare(boost_math
+    URL https://github.com/boostorg/math/archive/refs/tags/boost-1.93.0.tar.gz
+    URL_HASH SHA256=b4b0e2913c3436948f51258aee23ce7783da4905460ebec34ea5b30c878e5662
+    SOURCE_SUBDIR include
+  )
+  FetchContent_Declare(pf
+    URL https://github.com/tbrown122387/pf/archive/a19f76974400ebd36e000cd91acff36618cdea88.tar.gz
+    URL_HASH SHA256=13824be7a10d951b753616c9b14cbed3eba9190d277c15cc69463c051da31a93
+    SOURCE_SUBDIR include
+  )
+  FetchContent_MakeAvailable(boost_math pf)
+  add_library(emrys_filter_pf INTERFACE)
+  target_include_directories(emrys_filter_pf SYSTEM INTERFACE
+    "${pf_SOURCE_DIR}/include" "${boost_math_SOURCE_DIR}/include")
+  target_compile_definitions(emrys_filter_pf INTERFACE BOOST_MATH_STANDALONE=1)
+  target_link_libraries(emrys_filter_pf INTERFACE Eigen3::Eigen)
+endif()
+
 # OpenCV's cv::KalmanFilter, the Kalman filter of the computer-vision library, another
 # implementation of the ranging EKF (claim 9). OpenCV is too large to fetch and build for a
 # benchmark, and its users install it, so it is found rather than fetched: the option is off by
@@ -211,6 +237,13 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs_1)
     )
     target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_kalmanif)
   endif()
+  if(EMRYS_FILTER_BENCHMARK_PF)
+    target_sources(emrys_filter_benchmark_tests PRIVATE
+      particles/pf_agreement.cpp
+      particles/pf_allocation.cpp
+    )
+    target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_pf)
+  endif()
   if(EMRYS_FILTER_BENCHMARK_OPENCV)
     target_sources(emrys_filter_benchmark_tests PRIVATE
       ranging/opencv_agreement.cpp
@@ -287,6 +320,16 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     target_compile_options(emrys_filter_kalmanif_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
     list(APPEND benchmark_commands COMMAND emrys_filter_kalmanif_benchmark)
   endif()
+  # The bootstrap particle filter against pf's, whose arrays on the stack need more than the 1 MB of a Windows program.
+  if(EMRYS_FILTER_BENCHMARK_PF)
+    add_executable(emrys_filter_pf_benchmark particles/pf_benchmark.cpp)
+    target_link_libraries(emrys_filter_pf_benchmark PRIVATE EmrysFilter::EmrysFilter emrys_filter_pf)
+    target_compile_options(emrys_filter_pf_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
+    if(WIN32)
+      target_link_options(emrys_filter_pf_benchmark PRIVATE LINKER:/STACK:8388608)
+    endif()
+    list(APPEND benchmark_commands COMMAND emrys_filter_pf_benchmark)
+  endif()
   # The ranging EKF against OpenCV's.
   if(EMRYS_FILTER_BENCHMARK_OPENCV)
     add_executable(emrys_filter_opencv_benchmark ranging/opencv_benchmark.cpp)
@@ -298,7 +341,7 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
   add_custom_target(benchmark
     ${benchmark_commands}
     USES_TERMINAL
-    COMMENT "Timing each problem, EmrysFilter against plain Eigen, mherb/kalman, TinyEKF, KFCore, sfwa/ukf, kalmanif, and OpenCV"
+    COMMENT "Timing each problem, EmrysFilter against plain Eigen, mherb/kalman, TinyEKF, KFCore, sfwa/ukf, kalmanif, pf, and OpenCV"
   )
 endif()
 

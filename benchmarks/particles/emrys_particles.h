@@ -128,6 +128,15 @@ public:
         static_cast<void>(Emrys::upkeep::whenEss(std::less{}, 0.5, Emrys::upkeep::resample(m_rng))(m_filter.state()));
     }
 
+    /// Resamples whatever the effective sample size, drawing the offset from \a rng, as the pair against pf does
+    /// (pf_particles.h).
+    template <typename G>
+    void
+    resample(G & rng)
+    {
+        static_cast<void>(Emrys::upkeep::resample(rng)(m_filter.state()));
+    }
+
     /// The current particles.
     [[nodiscard]] ParticlesType const &
     state() const
