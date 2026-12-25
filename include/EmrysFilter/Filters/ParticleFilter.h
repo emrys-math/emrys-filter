@@ -236,6 +236,12 @@ drawnRows(Input const & input)
  * logLikelihood(g), such as one known only by its likelihood, supplies itself (decisions.md
  * [likelihood-measurements]).
  *
+ * An update is rejected only where the likelihood is zero at every particle, which %Gaussian noise
+ * never gives. An outlier far from every particle is therefore accepted, and puts nearly all the
+ * weight on the particle nearest it, which a resample then copies in place of the rest. Where the
+ * sensor has outliers, give the measurement mixture noise with a wide component, or a
+ * logLikelihood(g) with heavy tails: the filter has no gate.
+ *
  * The filter never resamples on its own. Upkeep, such as resampling when the effective
  * sample size drops, is applied by the caller to state(), when it fits the problem: once after
  * the last update before a propagation, not after each of several updates at one time.

@@ -596,10 +596,17 @@ kldResample(
  * bandwidth is stored, so after an equal-weight resample the particles become a draw from their
  * kernel density estimate. resample() clears a stored bandwidth, so one stored before it is not
  * used after it. A smaller \c scale adds less noise than the estimate would. The draws are added
- * in the tangent space and normalized. A stored bandwidth is kept, as it is when the states
- * change other than by resampling. \a Scalar_ is the type of \c scale, deduced from the one
- * given (<tt>upkeep::roughen(rng, 0.25f)</tt> holds a \c float), so that a \c float filter holds no \c double.
- * A \c scale of zero turns roughening off: <tt>upkeep::roughen(rng, 0)</tt> checks the weights and
+ * in the tangent space and normalized.
+ *
+ * Each call widens the particles' covariance, since a draw from a kernel estimate has the particles'
+ * covariance plus the kernel's: with Silverman's rule and a \c scale of \f$ s \f$, by the factor
+ * \f$ 1 + s \left(4 / (N_\mathrm{eff} (d + 2))\right)^{2/(d+4)} \f$ in expectation, for \f$ d \f$
+ * dimensions. A filter that roughens often reports a spread wider than its posterior's; a smaller
+ * \c scale, or a trigger that fires less often, lowers it.
+ *
+ * A stored bandwidth is kept, as it is when the states change other than by resampling. \a Scalar_ is the type of \c
+ * scale, deduced from the one given (<tt>upkeep::roughen(rng, 0.25f)</tt> holds a \c float), so that a \c float filter
+ * holds no \c double. A \c scale of zero turns roughening off: <tt>upkeep::roughen(rng, 0)</tt> checks the weights and
  * returns false, drawing nothing from the generator and leaving the states as they were, so that a run
  * with it is the run without it.
  *

@@ -33,7 +33,8 @@ namespace Emrys
  * fills every element of \a ancestors with an index into \a weights, drawn so
  * that index \c i is chosen in proportion to \c weights[i]. \a weights are
  * nonnegative linear weights with a positive sum; they need not be normalized.
- * Zero-weight indices are never chosen. \a ancestors may be any length.
+ * Zero-weight indices are never chosen. \a ancestors may be any length. The library's resamplers take
+ * weights in a standard floating-point type, so a set in an autodiff scalar cannot be resampled by them.
  *
  * The four resamplers are the ones \ref Hol2006 "Hol, Schön, and Gustafsson (2006)" compare;
  * \ref Arulampalam2002 "Arulampalam et al. (2002)" describe their place in a particle filter.
@@ -53,7 +54,8 @@ namespace Emrys
  * sum is the one collective operation that \ref Murray2016 "Murray, Lee, and Jacob (2016)" find
  * these resamplers need in parallel. The ancestors are Sequential's but for rounding at the
  * boundaries between particles, except that resamplers::Multinomial leaves them in the order of
- * its draws rather than sorted, which is the same draw of ancestors.
+ * its draws rather than sorted, which is the same draw of ancestors. resamplers::Residual's ancestors are
+ * not sorted under any policy: its deterministic copies come first, then the remainder's.
  *
  * A resampler may also do more than copy its ancestors (decisions.md [resampler-shape]). resampler() makes one from
  * a choice of parents and a function per child, as measurementModel() makes a model from a function and named

@@ -709,7 +709,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A proposal given to `propagate()`, which would then return an update's result. A `proposals` namespace of policies, which would name what the method already says. A resampler given to `auxiliaryStep()`, a second place to choose resampling. A random-walk move in the state, which needs the transition density. The names `move()`, which reads as `std::move()`, `rejuvenate()`, and `mcmcMove()`. A record the caller keeps, which could not follow an auxiliary step's resampling.
 
-**Where.** `Filters/ParticleFilter.h`, `Filters/RbParticleFilter.h`, `tests/Filters/particle_proposals.cpp`, `tests/Filters/rb_particle_steps.cpp`; particle-filter.md Q11.
+**Where.** `Filters/ParticleFilter.h`, `Filters/RbParticleFilter.h`, `tests/Filters/particle_proposals.cpp`, `tests/Filters/rb_particle_steps.cpp`; #7 Q11.
 
 ### kld-resampling
 
@@ -743,9 +743,9 @@ Read the index, then the decisions your change touches.
 
 **Why.** A user who asks for residual resampling wants its lower variance, and the published result covers a stratified remainder: Douc, Cappé, and Moulines (2005), §3.3, show that stratified sampling of the indices drawn at random can only lower the conditional variance against the multinomial remainder. Systematic sampling has no such guarantee; their §3.4 gives weights on which it does worse than multinomial.
 
-**Rejected.** A systematic default: the variance measured in particle-filter.md §7 is lowest on one set of weights, but no source read proves it in general. Keeping the multinomial default: it is the textbook definition, but the remainder that the same paper proves better costs nothing more, and the textbook one is one argument away.
+**Rejected.** A systematic default: over many draws from one set of weights it gave the lowest variance of the three remainders, but no source read proves that in general, and the §3.4 above has weights on which it does not hold. Keeping the multinomial default: it is the textbook definition, but the remainder that the same paper proves better costs nothing more, and the textbook one is one argument away.
 
-**Where.** `Core/Resampling.h`, `tests/Core/resampling.cpp`; particle-filter.md Q9.
+**Where.** `Core/Resampling.h`, `tests/Core/resampling.cpp`; #7 Q9.
 
 ### rao-blackwellized-core
 
@@ -997,7 +997,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A `SampleSet`, as `drawSamples()` returned before this decision: it put every draw on Eigen's heap, outside any allocator. Copying the density and the generator by default, with `std::ref()` to refer to them, as `std::bind()` and `std::thread` do: a copied generator repeats its draws without any error to see, and a copied kernel density copies every particle. `std::generator`: its frame is on the heap unless it is given an allocator, and libc++ 21 has no `<generator>`. Elements that share the distributions' state, or a block colored by one matrix product: faster, but not the stream of single draws.
 
-**Where.** `Distributions/Draws.h`; `ParticleSet` and `ParticleFilter` take the range; particle-filter.md Q1.
+**Where.** `Distributions/Draws.h`; `ParticleSet` and `ParticleFilter` take the range; #7 Q1.
 
 
 ## Models
@@ -1010,9 +1010,9 @@ Read the index, then the decisions your change touches.
 
 **Why.** With one rule, a reader who knows the arguments a call requires knows where its generator goes. The required arguments say what the call does and the generator supplies its randomness, so it follows them, as in `std::shuffle(first, last, g)`; what may be left out has to trail, and a pack has to come last. A time step is required, so a particle filter's propagation is a Kalman filter's `propagate(dt, inputs...)` with the generator after the step.
 
-**Rejected.** The generator first in member functions and last in free functions and function objects, which particle-filter.md took to be the practice: `simulate()`, `MixtureFitter::run()`, and the upkeep factories don't follow it, and it gives two places to learn. The generator last unless the function ends in a pack: a defaulted resampler or allocator would need overloads in place of a default argument, and `propagate()` would still put it first.
+**Rejected.** The generator first in member functions and last in free functions and function objects, which the particle filter review (#7) took to be the practice: `simulate()`, `MixtureFitter::run()`, and the upkeep factories don't follow it, and it gives two places to learn. The generator last unless the function ends in a pack: a defaulted resampler or allocator would need overloads in place of a default argument, and `propagate()` would still put it first.
 
-**Where.** `Filters/ParticleFilter.h`, `Filters/RbParticleFilter.h`, `Models/Simulation.h`, and every header that draws; particle-filter.md Q3.
+**Where.** `Filters/ParticleFilter.h`, `Filters/RbParticleFilter.h`, `Models/Simulation.h`, and every header that draws; #7 Q3.
 
 ### method-per-measurement
 
@@ -1202,7 +1202,7 @@ Read the index, then the decisions your change touches.
 
 **Rejected.** A sampling argument on the process model, used by the sample-based filters in place of $Q$: it draws inside the moves. Drawing every input by `drawSample()`: a Gaussian would lose the spare normal its draws now share, and every draw from a seed would change. A wrapper such as `drawn<Tag>(density)`: the type already says which kind an input is.
 
-**Where.** `Models/Linearization.h` (`SampledInput`), `Models/MeasurementModel.h`, `Models/ProcessModel.h` (`resolveDrawnProcess()`), `Filters/ParticleFilter.h`; particle-filter.md Q2.
+**Where.** `Models/Linearization.h` (`SampledInput`), `Models/MeasurementModel.h`, `Models/ProcessModel.h` (`resolveDrawnProcess()`), `Filters/ParticleFilter.h`; #7 Q2.
 
 ### model-arguments
 
