@@ -5,7 +5,7 @@
 // below is a misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake.
 // Without a case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
 // tests, and for the method parameters of [sigma-point-sets] and [iterated-update] and the refusals of
-// [consider-states], [state-constraints], [adaptive-noise], and [colored-noise].
+// [consider-states], [state-constraints], [adaptive-noise], [colored-noise], and [measurement-scalars].
 
 #include <EmrysFilter/EmrysFilter.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -3969,29 +3969,29 @@ using Limbed = Emrys::Composite<Limb, Speed>;
 using TurningBody = Emrys::Composite<Position, Velocity, Attitude>;
 using Row2 = Eigen::RowVector2d;
 using Row4 = Eigen::RowVector4d;
-using One = Eigen::Matrix<double, 1, 1>;
+using OneByOne = Eigen::Matrix<double, 1, 1>;
 
 #if defined(CONSTRAINT_OF_NO_BLOCK)  // static_assert: Constraint.h: a constraint names at least one block of the state
-[[maybe_unused]] auto const none = Emrys::equality<>(Row2{1.0, 1.0}, One{0.0});
+[[maybe_unused]] auto const none = Emrys::equality<>(Row2{1.0, 1.0}, OneByOne{0.0});
 #endif
 
 #if defined(CONSTRAINT_OF_A_BLOCK_TWICE)  // static_assert: Constraint.h: a constraint names each block once
-[[maybe_unused]] auto const twice = Emrys::equality<Position, Position>(Row4{1.0, 0.0, -1.0, 0.0}, One{0.0});
+[[maybe_unused]] auto const twice = Emrys::equality<Position, Position>(Row4{1.0, 0.0, -1.0, 0.0}, OneByOne{0.0});
 #endif
 
 #if defined(CONSTRAINT_IN_EACH_REPETITION)  // static_assert: Constraint.h: a constraint names a whole block, not a
                                             // block inside each repetition of a repeated one
-[[maybe_unused]] auto const each = Emrys::equality<Emrys::TagPath<Fixes, Fix>>(Row2{1.0, 0.0}, One{0.0});
+[[maybe_unused]] auto const each = Emrys::equality<Emrys::TagPath<Fixes, Fix>>(Row2{1.0, 0.0}, OneByOne{0.0});
 #endif
 
 #if defined(CONSTRAINT_ON_A_PERIODIC_BLOCK)  // static_assert: Constraint.h: a constraint names only blocks whose
                                              // values form a vector space
-[[maybe_unused]] auto const periodic = Emrys::equality<Heading>(One{1.0}, One{0.0});
+[[maybe_unused]] auto const periodic = Emrys::equality<Heading>(OneByOne{1.0}, OneByOne{0.0});
 #endif
 
 #if defined(CONSTRAINT_ON_A_GROUP_BLOCK)  // static_assert: Constraint.h: a constraint names only blocks whose values
                                           // form a vector space
-[[maybe_unused]] auto const group = Emrys::equality<Attitude>(Eigen::RowVector3d{1.0, 0.0, 0.0}, One{0.0});
+[[maybe_unused]] auto const group = Emrys::equality<Attitude>(Eigen::RowVector3d{1.0, 0.0, 0.0}, OneByOne{0.0});
 #endif
 
 #if defined(CONSTRAINT_VALUES_IN_A_ROW)  // static_assert: Constraint.h: a constraint's values are a column vector
@@ -4008,7 +4008,8 @@ using One = Eigen::Matrix<double, 1, 1>;
 [[maybe_unused]] void
 constrainABlockNotInTheState(Emrys::GaussianParams<Moving> & state)
 {
-    [[maybe_unused]] auto const constrained = Emrys::constrain(state, Emrys::equality<Speed>(One{1.0}, One{0.0}));
+    [[maybe_unused]] auto const constrained =
+        Emrys::constrain(state, Emrys::equality<Speed>(OneByOne{1.0}, OneByOne{0.0}));
 }
 #endif
 
@@ -4019,7 +4020,7 @@ constrainABlockAndItsPart(Emrys::GaussianParams<Limbed> & state)
 {
     [[maybe_unused]] auto const constrained = Emrys::constrain(
         state,
-        Emrys::equality<Limb, Emrys::TagPath<Limb, Position>>(Eigen::Matrix<double, 1, 6>::Ones(), One{0.0})
+        Emrys::equality<Limb, Emrys::TagPath<Limb, Position>>(Eigen::Matrix<double, 1, 6>::Ones(), OneByOne{0.0})
     );
 }
 #endif
@@ -4030,7 +4031,7 @@ constrainABlockAndItsPart(Emrys::GaussianParams<Limbed> & state)
 constrainAnInformationForm(Emrys::InfoGaussianParams<Moving> & state)
 {
     [[maybe_unused]] auto const constrained =
-        Emrys::constrain(state, Emrys::equality<Position>(Row2{1.0, 1.0}, One{0.0}));
+        Emrys::constrain(state, Emrys::equality<Position>(Row2{1.0, 1.0}, OneByOne{0.0}));
 }
 #endif
 
@@ -4040,7 +4041,7 @@ constrainAnInformationForm(Emrys::InfoGaussianParams<Moving> & state)
 constrainASqrtInformationForm(Emrys::SqrtInfoGaussianParams<Moving> & state)
 {
     [[maybe_unused]] auto const constrained =
-        Emrys::constrain(state, Emrys::inequality<Position>(Row2{1.0, 1.0}, One{0.0}, One{1.0}));
+        Emrys::constrain(state, Emrys::inequality<Position>(Row2{1.0, 1.0}, OneByOne{0.0}, OneByOne{1.0}));
 }
 #endif
 
@@ -4051,7 +4052,7 @@ constrainASqrtInformationForm(Emrys::SqrtInfoGaussianParams<Moving> & state)
 constrainAcrossTheSampledBlock(Emrys::ParticleGaussianParams<Moving, Position> & state)
 {
     [[maybe_unused]] auto const constrained =
-        Emrys::constrain(state, Emrys::equality<Position, Velocity>(Row4{1.0, 0.0, -1.0, 0.0}, One{0.0}));
+        Emrys::constrain(state, Emrys::equality<Position, Velocity>(Row4{1.0, 0.0, -1.0, 0.0}, OneByOne{0.0}));
 }
 #endif
 
@@ -4061,7 +4062,7 @@ constrainAcrossTheSampledBlock(Emrys::ParticleGaussianParams<Moving, Position> &
 constrainASharedRestByAnInequality(Emrys::ParticleGaussianParams<Moving, Position, Emrys::SharedCovariance> & state)
 {
     [[maybe_unused]] auto const constrained =
-        Emrys::constrain(state, Emrys::inequality<Velocity>(Row2{1.0, 0.0}, One{0.0}, One{1.0}));
+        Emrys::constrain(state, Emrys::inequality<Velocity>(Row2{1.0, 0.0}, OneByOne{0.0}, OneByOne{1.0}));
 }
 #endif
 
@@ -4071,7 +4072,7 @@ constrainASharedRestByAnInequality(Emrys::ParticleGaussianParams<Moving, Positio
 constrainASharedRestWithAReset(Emrys::ParticleGaussianParams<TurningBody, Position, Emrys::SharedCovariance> & state)
 {
     [[maybe_unused]] auto const constrained =
-        Emrys::constrain(state, Emrys::equality<Velocity>(Row2{1.0, -1.0}, One{0.0}));
+        Emrys::constrain(state, Emrys::equality<Velocity>(Row2{1.0, -1.0}, OneByOne{0.0}));
 }
 #endif
 
@@ -4084,7 +4085,7 @@ using RegularGrid =
 constrainTheCentersOfARegularGrid(Emrys::GridGaussianParams<RegularGrid> & state)
 {
     [[maybe_unused]] auto const constrained =
-        Emrys::constrain(state, Emrys::equality<Position>(Row2{1.0, -1.0}, One{0.0}));
+        Emrys::constrain(state, Emrys::equality<Position>(Row2{1.0, -1.0}, OneByOne{0.0}));
 }
 #endif
 
@@ -4356,5 +4357,86 @@ uncertainPredictionOfADensity()
 [[maybe_unused]] auto const method = methods::mEstimator(Emrys::losses::huber(), methods::secondOrder());
 #endif
 
+// A state in float updated by a measurement whose parts are in the scalars given (decisions.md
+// [measurement-scalars]).
+template <typename MatrixScalar, typename NoiseScalar, typename ObservationScalar>
+[[maybe_unused]] auto
+updateInFloat()
+{
+    return Emrys::update(
+        Emrys::GaussianParams<State, float>{Eigen::Vector4f::Zero(), Eigen::Matrix4f::Identity()},
+        Emrys::observe(
+            methods::linearized(),
+            Emrys::measurementModel(
+                Emrys::affine(Emrys::on<Position>(Eigen::Matrix<MatrixScalar, 2, 2>::Identity().eval())),
+                Emrys::additiveNoise(Eigen::Matrix<NoiseScalar, 2, 2>::Identity().eval())
+            ),
+            Eigen::Matrix<ObservationScalar, 2, 1>::Zero().eval()
+        )
+    );
+}
+
+// Every part in float compiles.
+[[maybe_unused]] auto
+updateAllInFloat()
+{
+    return updateInFloat<float, float, float>();
+}
+
+#if defined(MEASUREMENT_OBSERVATION_IN_ANOTHER_SCALAR)  // static_assert: MeasurementReads.h: the observation given to
+[[maybe_unused]] auto
+updateMixed()
+{
+    return updateInFloat<float, float, double>();
+}
+#endif
+
+#if defined(MEASUREMENT_NOISE_IN_ANOTHER_SCALAR)  // static_assert: MeasurementReads.h: the measurement's noise has
+// By the likelihood a particle filter weights by, which evaluates the noise's density at each particle.
+[[maybe_unused]] auto
+updateMixed()
+{
+    return Emrys::logLikelihoods<State>(
+        Emrys::observe(
+            Emrys::measurementModel(
+                Emrys::affine(Emrys::on<Position>(Eigen::Matrix2f::Identity().eval())),
+                Emrys::additiveNoise(Eigen::Matrix2d::Identity().eval())
+            ),
+            Eigen::Vector2f::Zero().eval()
+        ),
+        Eigen::Matrix<float, 4, 3>::Zero().eval()
+    );
+}
+#endif
+
+#if defined(MEASUREMENT_INPUT_IN_ANOTHER_SCALAR)  // static_assert: MeasurementReads.h: an input of the measurement has
+[[maybe_unused]] auto
+updateMixed()
+{
+    return Emrys::update(
+        Emrys::GaussianParams<State, float>{Eigen::Vector4f::Zero(), Eigen::Matrix4f::Identity()},
+        Emrys::observe(
+            methods::unscented(),
+            Emrys::measurementModel(
+                [](auto const & inSpace, auto const &, auto const & x) {
+                    return (Emrys::block<Position>(inSpace, x) + Emrys::block<Offset>(inSpace, x)).eval();
+                },
+                Emrys::reads(Emrys::path<Position>, Emrys::path<Offset>),
+                Emrys::additiveNoise(Eigen::Matrix2f::Identity().eval())
+            ),
+            Eigen::Vector2f::Zero().eval(),
+            Emrys::sure<Offset>(Eigen::Vector2d::Zero().eval())
+        )
+    );
+}
+#endif
+
+#if defined(MEASUREMENT_MATRIX_IN_ANOTHER_SCALAR)  // static_assert: MeasurementReads.h: a matrix or an offset in the
+[[maybe_unused]] auto
+updateMixed()
+{
+    return updateInFloat<double, float, float>();
+}
+#endif
 
 }  // namespace

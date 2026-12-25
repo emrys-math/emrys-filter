@@ -26,7 +26,7 @@ Other documents cover what this one uses. `ParticleSet` itself (storage, weights
 
 ## Decisions so far
 
-This review has decided Q1 [lazy-draws], Q2 [sampled-inputs], Q3 [generator-arguments], Q5 [allocation], Q9 [residual-remainder], and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
+This review has decided Q1 [lazy-draws], Q2 [sampled-inputs], Q3 [generator-arguments], Q5 [allocation], Q7 [measurement-scalars], Q9 [residual-remainder], and Q11 [particle-steps]. Changes made elsewhere have settled other questions, which the questions list at the end marks. These decisions from [decisions.md](../design/decisions.md) are in place and should be taken as given:
 
 - **[likelihood-measurements].** A filter that needs $\log p(z \mid x)$ at state points takes it from the measurement model's own `logLikelihood(g)` if it has one, and otherwise from the additive noise's density at the residual. A model with `reads()` and `logLikelihood(g)` alone, no function, noise, or method, is enough, and a model that has both is weighted by its likelihood (§4).
 - **[filters-and-recursions], [upkeep].** `ParticleFilter<Space, Model, Scalar, Allocator>` is spelled like the other filters, without a method. `propagate(dt, rng, inputs...)` moves each particle through the process model and adds a draw of $Q$; `update(measurement)` multiplies the weights by the likelihood and returns the log-likelihood and whether any particle could explain the observation, `[[nodiscard]]`. The generator is passed to each call rather than owned.
@@ -275,19 +275,9 @@ The crash the first version of this review found, a hand-written measurement who
 
 ### Scalars
 
-A `ParticleFilter<State, Model, float>` propagates with a `double` model, since [time-steps] converts the step to the filter's scalar and the built-in models compute in the scalar of the step they are given. It updates only when its measurements are in `float` too: the noise a `GaussianParams<Linear<2>, float>` and the observation a `Vector2f`. Given §1's `double` fix it fails in `Likelihood.h`, at the noise's `double` density evaluated at the `float` residual; the linear model's `double` matrix, which failed first on 2026-11-04, no longer does. Clang gives four errors, all from that density:
+A `ParticleFilter<State, Model, float>` propagates with a `double` model, since [time-steps] converts the step to the filter's scalar and the built-in models compute in the scalar of the step they are given. Its measurements are in `float`: the noise a `GaussianParams<Linear<2>, float>`, the observation a `Vector2f`, and `affine()`'s matrix a `Matrix2f`. §1's `double` fix is refused by a `static_assert` for each part in another scalar [measurement-scalars], where it failed inside Eigen at the noise's `double` density evaluated at the `float` residual. The check is in what every filter resolves a measurement by, so it holds for the Kalman filters too, which converted some of the parts silently.
 
-```
-Eigen/src/Core/functors/BinaryFunctors.h:367:86: error: no type named 'ReturnType' in
-'Eigen::ScalarBinaryOpTraits<float, double, Eigen::internal::scalar_difference_op<float, double>>'
-Gaussian.h:1222:42: note: in instantiation of ...
-    'Emrys::Gaussian<Emrys::Linear<2>>::squaredMahalanobisDistance<Eigen::Matrix<float, 2, 1>>'
-Likelihood.h:139:38: note: in instantiation of ...
-    'Emrys::Gaussian<Emrys::Linear<2>>::logDensity<Eigen::Matrix<float, 2, 1>>'
-ParticleFilter.h:416:19: note: in instantiation of ... fillLogLikelihoods<...>
-```
-
-> **Q7.** Should a measurement's scalar be allowed to differ from the state's? A `float` filter fed by `double` sensor code is a plausible embedded setup, and since [time-steps] the process side already accepts it: a `double` model drives a `float` filter. Either `logLikelihoods()` casts the innovation to the noise's scalar and the result to the state's, or `update()` checks that they agree with a `static_assert` naming both. This is probably a question for every filter, and the particle filter is just where it was found.
+> **Q7.** *Decided [measurement-scalars]: no, for now. Every part of a measurement has the state's scalar, checked at compile time in every filter. The right conversion is not settled, and allowing one later breaks no code; #193 asks the question for the whole library.* ~~Should a measurement's scalar be allowed to differ from the state's? A `float` filter fed by `double` sensor code is a plausible embedded setup, and since [time-steps] the process side already accepts it: a `double` model drives a `float` filter. Either `logLikelihoods()` casts the innovation to the noise's scalar and the result to the state's, or `update()` checks that they agree with a `static_assert` naming both. This is probably a question for every filter, and the particle filter is just where it was found.~~
 
 ## 5. Effective sample size
 
@@ -418,7 +408,7 @@ Nothing tests a particle filter with a non-`double` scalar, a propagation with a
 | `upkeep::resample(rng)(filter)` instead of `filter.state()` | compile | no member named 'resample' in 'Emrys::ParticleFilter<...>' |
 | a resampler with the wrong signature | compile | 'Resampler<...>' evaluated to false |
 | noise through the measurement function, not declared in `affine()`, and no `logLikelihood(g)` | compile | static assertion: the likelihood at a point of noise that passes through the function is exact only where the model is affine in it (§4) |
-| a `double` measurement into a `float` filter | compile | no type named 'ReturnType' in 'Eigen::ScalarBinaryOpTraits<float, double, ...>' (Q7) |
+| a `double` measurement into a `float` filter | compile | static assertion failed: the observation given to observe() has another scalar than the state: ... ([measurement-scalars], Q7) |
 | `update()`'s result dropped | compile, warning | ignoring return value of function declared with 'nodiscard' attribute |
 | a known input as a plain `Vector2d`, not `sure<Tag>(v)` | compile | static assertion failed: an argument after the observation is an uncertain input over a tagged space, sure<Tag>(value), ... (Q15) |
 | an input that the model does not read | compile | static assertion failed: the call was given an input the model does not read ([propagation-inputs], Q15) |
@@ -523,7 +513,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 4. A gate for the particle filter, on the evidence (§4).
 5. ~~Return the per-particle log-likelihoods from `update()` (§4).~~ Decided [allocation]: a view of the filter's scratch.
 6. ~~A likelihood-only measurement concept for sample-based filters (§4).~~ Decided [likelihood-measurements].
-7. Measurements whose scalar differs from the state's, now that models may (§4).
+7. ~~Measurements whose scalar differs from the state's, now that models may (§4).~~ Decided [measurement-scalars]: refused at compile time, for now.
 8. ~~Allocation-free resamplers, or a narrower claim in `resample()` (§7).~~ Decided [allocation]: they take the set's scratch.
 9. ~~Systematic as the residual resampler's default remainder (§7).~~ Decided [residual-remainder]: stratified by default, multinomial and systematic as options.
 10. `Roughen` with Liu–West shrinkage, preserving the covariance (§8).

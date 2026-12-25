@@ -1946,6 +1946,72 @@ inline constexpr bool isLinearFunction<ColumnsFunction<Placed...>>{true};
 template <typename Offset, typename... Constants>
 inline constexpr bool
     isLinearFunction<ConstantAffineFunction<NoAffineFunction, NoAffineFunction, Offset, Constants...>>{true};
+
+/// \endcond
+
+/** \returns whether the numbers that \a T holds are in \a Scalar (decisions.md [measurement-scalars]): a vector, a
+ * matrix, a distribution, a Variance or a StandardDeviation, or one of them placed by on() or onEach(), as a sure
+ * input or as a call's measurementNoise(); true for a type that holds none
+ */
+template <typename T, typename Scalar>
+[[nodiscard]] consteval bool
+isInScalar()
+{
+    using Plain = std::remove_cvref_t<T>;
+    if constexpr (requires { typename OnPathParts<Plain>::Value; })
+    {
+        return isInScalar<typename OnPathParts<Plain>::Value, Scalar>();
+    }
+    else if constexpr (isSure<Plain>)
+    {
+        return isInScalar<typename Plain::VectorType, Scalar>();
+    }
+    else if constexpr (isMeasurementNoise<Plain>)
+    {
+        return isInScalar<typename Plain::PartType, Scalar>();
+    }
+    else if constexpr (VarianceArgument<Plain>)
+    {
+        return std::is_same_v<VarianceScalar<Plain>, Scalar>;
+    }
+    else if constexpr (requires { typename Plain::Scalar; })
+    {
+        return std::is_same_v<typename Plain::Scalar, Scalar>;
+    }
+    else
+    {
+        return true;
+    }
+}
+
+/** Whether the matrices and the offset that a measurement model's function \a F was given by affine() are in
+ * \a Scalar; true for a function without them, whose own constants the library does not see.
+ */
+template <typename F, typename Scalar>
+inline constexpr bool affineConstantsInScalar = true;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Matrix, typename Scalar>
+inline constexpr bool affineConstantsInScalar<LinearFunction<Matrix>, Scalar> = isInScalar<Matrix, Scalar>();
+
+template <typename... Placed, typename Scalar>
+inline constexpr bool affineConstantsInScalar<ColumnsFunction<Placed...>, Scalar> =
+    (isInScalar<Placed, Scalar>() && ...);
+
+template <typename F, typename InnerIn, typename... Parts, typename... Constants, typename Scalar>
+inline constexpr bool
+    affineConstantsInScalar<ConstantAffineFunction<F, InnerIn, AffineOffset<Parts...>, Constants...>, Scalar> =
+        (isInScalar<Parts, Scalar>() && ...) && (isInScalar<Constants, Scalar>() && ...);
+/// \endcond
+
+/** Whether the arguments \a Arguments of a call, a \c std::tuple, that are of the kind \a Kind are in \a Scalar. */
+template <typename Arguments, ArgumentKind Kind, typename Scalar>
+inline constexpr bool argumentsInScalar = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename... Args, ArgumentKind Kind, typename Scalar>
+inline constexpr bool argumentsInScalar<std::tuple<Args...>, Kind, Scalar> =
+    ((argumentKind<Args> != Kind || isInScalar<Args, Scalar>()) && ...);
 /// \endcond
 
 /** Whether the function \a F names the method of a measurement that names none, as \c DefaultMethod: the models

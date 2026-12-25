@@ -102,6 +102,7 @@ Read the index, then the decisions your change touches.
 | [model-arguments](#model-arguments) | A model is a function with named arguments given as calls, and a blockwise model's method is given at the call |
 | [function-scalars](#function-scalars) | A function the library calls with a vector may take the vector's scalar as its one template parameter, which the call supplies |
 | [filter-scalars](#filter-scalars) | The filters and smoothers run in `float` and `double` only, which the documentation says and no compile-time check enforces |
+| [measurement-scalars](#measurement-scalars) | A measurement is in the scalar of the state it updates, and any other is refused at compile time |
 | [model-placement](#model-placement) | A model is placed on a block by prefixing its paths, on every repetition by onEach, and blockwise models sit side by side |
 | [selected-reads](#selected-reads) | A model reads selected repetitions under the tag of their space, and holds the selection |
 | [placed-selected-values](#placed-selected-values) | A factor, a sensor's matrix, or noise is placed on selected repetitions by a selected path |
@@ -1227,6 +1228,18 @@ Read the index, then the decisions your change touches.
 **Rejected.** A `static_assert` in each filter and smoother: each claimed compile error needs a negative compile test, a cost for a use the library never offered. Support for `KalmanFilter` alone, with linear and linearized models, and one test of the gradient against finite differences: the scope to start from if support is added.
 
 **Where.** `docs/usage.md`, Known issues; `Filters/KalmanFilter.h` (the class comment).
+
+### measurement-scalars
+
+*A measurement is in the scalar of the state it updates, and any other is refused at compile time.*
+
+**Rule.** The observation, the additive noise, the noise a call gives by `measurementNoise()`, the call's uncertain and sure inputs, and the matrices and offset of `affine()` have the state's scalar. `ResolvedMeasurement`, which every filter that takes a measurement from `observe()`, `logLikelihoods()`, `simulate()`, and the Cramér-Rao bound resolve a measurement by, checks each with a `static_assert` that names the part. The caller casts: `z.cast<float>()`. A constant inside the model's own function is the user's, and the library does not see it. The rule is for measurements; a process model holds its parameters in a scalar of its own and computes in the step's [time-steps].
+
+**Why.** Nothing said what mixing scalars meant, and the library was not consistent about it: a Kalman update cast the observation, the inputs, and `affine()`'s matrix to the state's scalar, while the noise's density failed inside Eigen in a particle filter. What the right conversion is, the noise's precision or the state's, has no user's case to decide it yet, and a silent one can cost a microcontroller software double precision [embedded-builds]. Allowing it later breaks no code, while refusing one later would. Decided as Q7 of the particle filter's review (#7), until #193 settles when the library's parts may have different scalars.
+
+**Rejected.** Casting every part to the state's scalar, or the innovation to the noise's and the result back: either may be the policy later. Checking in the particle filter alone, where it was found: the other filters would keep converting some parts silently.
+
+**Where.** `Models/MeasurementReads.h` (`ResolvedMeasurement`); `Models/MeasurementModel.h` (`internal::isInScalar()`).
 
 ### model-placement
 

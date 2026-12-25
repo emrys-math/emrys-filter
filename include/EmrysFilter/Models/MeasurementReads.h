@@ -68,7 +68,9 @@ struct NoNoise
  *
  * A model that names no output space has it found by calling its function in \a StateScalar, the
  * scalar of the state it is resolved for, the scalar the function is called in at a point, so that a
- * function written for that scalar alone is called in it.
+ * function written for that scalar alone is called in it. The observation, the noise, the call's inputs,
+ * and the constants of affine() are in that scalar too, which this checks for every filter
+ * (decisions.md [measurement-scalars]).
  */
 template <typename StateScalar, typename M, typename Space>
 class ResolvedMeasurement : public ResolvedReads<typename M::ModelType, typename M::ArgumentsType, Space>
@@ -258,6 +260,57 @@ public:
             return std::type_identity<NoNoise>{};
         }
     }())::type;
+
+private:
+
+    /// whether the observation, if there is one, is in the state's scalar
+    static constexpr bool ObservationInScalar = [] {
+        if constexpr (HasObservation)
+        {
+            return isInScalar<decltype(std::declval<M const &>().observation()), StateScalar>();
+        }
+        else
+        {
+            return true;
+        }
+    }();
+
+    /// whether the additive noise, if there is any, is in the state's scalar
+    static constexpr bool NoiseInScalar = [] {
+        if constexpr (HasAdditiveNoise)
+        {
+            return isInScalar<typename NoiseType::Distribution, StateScalar>();
+        }
+        else
+        {
+            return true;
+        }
+    }();
+
+    // One scalar for the state and the whole measurement (decisions.md [measurement-scalars]).
+    static_assert(
+        ObservationInScalar,
+        "the observation given to observe() has another scalar than the state: a filter in float takes an "
+        "observation in float, z.cast<float>() (decisions.md [measurement-scalars])"
+    );
+    static_assert(
+        NoiseInScalar && argumentsInScalar<typename M::ArgumentsType, ArgumentKind::noise, StateScalar>,
+        "the measurement's noise has another scalar than the state: a filter in float takes additiveNoise() and "
+        "measurementNoise() in float (decisions.md [measurement-scalars])"
+    );
+    static_assert(
+        argumentsInScalar<typename M::ArgumentsType, ArgumentKind::uncertain, StateScalar>
+            && argumentsInScalar<typename M::ArgumentsType, ArgumentKind::sure, StateScalar>,
+        "an input of the measurement has another scalar than the state: a filter in float takes uncertain and sure "
+        "inputs in float (decisions.md [measurement-scalars])"
+    );
+    static_assert(
+        affineConstantsInScalar<Function, StateScalar>,
+        "a matrix or an offset in the measurement model's affine() has another scalar than the state: a filter in "
+        "float takes them in float (decisions.md [measurement-scalars])"
+    );
+
+public:
 
     /// whether the additive noise is a mixture, so an update has a branch per component
     static constexpr bool MixtureNoise = [] {
