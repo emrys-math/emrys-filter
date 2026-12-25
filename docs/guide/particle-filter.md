@@ -239,7 +239,7 @@ auto const boundedFix = measurementModel(
 
 `accepted` only catches an observation with zero likelihood everywhere, which Gaussian noise never gives: in log space nothing underflows. The 40 m outlier above is accepted and puts all the weight on the one particle nearest it, which is as far out as the cloud reaches. Resampling then copies that particle 5,000 times, and the filter has lost its distribution. The Kalman filter guards against this with `Gate` (`Models/Reduction.h`), and the Rao-Blackwellized filters take a policy, but the particle filter takes none. The test suite's answer is mixture noise: with an inlier/outlier mixture, 2,000 particles ride out a 60 m outlier every seventh step within 5 m, and with the inlier noise alone they are dragged past 5 m.
 
-> **Q4.** Should `ParticleFilter::update()` take a gate? Its natural form is on the evidence: reject when $\log p(z)$ is below a threshold, or when the observation falls outside a probability region of the predicted measurement, using the particles' innovation moments. The existing `Gate` works on `MeasurementUpdate` branches and their NIS, which a particle filter doesn't produce, so it would be a separate policy type. Or is mixture noise the answer, and the documentation should say so?
+> **Q4.** *Agreed: it should have one. #197 holds the design, which waits for sources that could not be obtained; until then mixture noise is the defense.* Should `ParticleFilter::update()` take a gate? Its natural form is on the evidence: reject when $\log p(z)$ is below a threshold, or when the observation falls outside a probability region of the predicted measurement, using the particles' innovation moments. The existing `Gate` works on `MeasurementUpdate` branches and their NIS, which a particle filter doesn't produce, so it would be a separate policy type. Or is mixture noise the answer, and the documentation should say so?
 
 The result carries less than the Rao-Blackwellized particle filter's, which also has a per-particle `nis` and `innovationSize`. A NIS has no meaning for a bare particle. Both results carry the per-particle log-likelihoods, which the particle filter's result views in the filter's scratch (Q5).
 
@@ -510,7 +510,7 @@ That is §1's filter after its third step. The summary leaves out the bandwidth,
 1. ~~A `drawParticles(density, count, rng)` for the initial set (§2).~~ Decided [lazy-draws]: a lazy `drawSamples()`, constructors that take it, and `drawParticleSet()`.
 2. ~~Non-Gaussian process noise: draw any samplable input per particle, or a model's own sampling named argument (§3).~~ Decided [sampled-inputs]: a sampled input, drawn per particle.
 3. ~~Where the generator argument goes; [execution-policies] has made option 2 the practice (§3).~~ Decided [generator-arguments]: after the required arguments, before the optional ones.
-4. A gate for the particle filter, on the evidence (§4).
+4. A gate for the particle filter, on the evidence (§4). Agreed; the design is #197.
 5. ~~Return the per-particle log-likelihoods from `update()` (§4).~~ Decided [allocation]: a view of the filter's scratch.
 6. ~~A likelihood-only measurement concept for sample-based filters (§4).~~ Decided [likelihood-measurements].
 7. ~~Measurements whose scalar differs from the state's, now that models may (§4).~~ Decided [measurement-scalars]: refused at compile time, for now.
