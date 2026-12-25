@@ -1372,6 +1372,8 @@ public:
      * The covariance is the plain weighted (biased) estimate and is exactly symmetric.
      * It excludes any kernel bandwidth; see KernelDensity::moments() for that. In a
      * non-linear space these are tangent-space moments.
+     *
+     * \sa mardia(), whether these moments describe the particles
      */
     [[nodiscard]] std::expected<MomentsType, WeightError>
     moments() const

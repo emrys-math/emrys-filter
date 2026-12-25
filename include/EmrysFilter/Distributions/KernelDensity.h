@@ -4,7 +4,7 @@
  * KernelDensity: the %Gaussian kernel density estimate over a ParticleSet, the read-only view
  * that ParticleSet::toDensity() returns, with its draws. ParticleSet.h includes it: include that.
  * This header declares ParticleSet without defining it, so that the two headers include in one
- * direction. Read Fitting.h next.
+ * direction. Read Mardia.h next.
  */
 
 #include <cstddef>

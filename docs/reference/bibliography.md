@@ -118,6 +118,9 @@ D. C. Dowson and B. V. Landau. The Fréchet distance between multivariate normal
 \anchor Dunik2019
 J. Duník, M. Soták, M. Veselý, O. Straka, and W. Hawkinson. Design of Rao–Blackwellized point-mass filter with application in terrain aided navigation. *IEEE Transactions on Aerospace and Electronic Systems*, 55(1):251–272, 2019. [doi:10.1109/taes.2018.2850210](https://doi.org/10.1109/taes.2018.2850210). **Not read.** Described in \ref Pocoma2023 "Pocoma et al. (2023)", §II-D and §III, which cite it for the correction and propagation. No free copy found.
 
+\anchor Ebner2020
+B. Ebner and N. Henze. Tests for multivariate normality—a critical review with emphasis on weighted \f$ L^2 \f$-statistics. *TEST*, 29(4):845–892, 2020. [doi:10.1007/s11749-020-00740-0](https://doi.org/10.1007/s11749-020-00740-0). Mardia's skewness and kurtosis, eq. (8.1) of the arXiv copy, with their limits for a %Gaussian, and what a test built on them cannot show; the source mardia() follows. Free: [arXiv](https://arxiv.org/abs/2004.07332).
+
 \anchor Fischer1993
 W. Fischer and K. Meier-Hellstern. The Markov-modulated Poisson process (MMPP) cookbook. *Performance Evaluation*, 18(2):149–171, 1993. [doi:10.1016/0166-5316(93)90035-s](https://doi.org/10.1016/0166-5316%2893%2990035-s). **Not read.** The likelihood is as given in S. Mews, J.-O. Koslik, and R. Langrock, How to build your latent Markov model, [arXiv:2406.19157](https://arxiv.org/abs/2406.19157), §3.1. No free copy found.
 
@@ -246,6 +249,9 @@ F. Lindsten, P. Bunch, S. S. Singh, and T. B. Schön. Particle ancestor sampling
 
 \anchor Liu1998
 J. S. Liu and R. Chen. Sequential Monte Carlo methods for dynamic systems. *Journal of the American Statistical Association*, 93(443):1032–1044, 1998. [doi:10.1080/01621459.1998.10473765](https://doi.org/10.1080/01621459.1998.10473765). **Not read.** Residual resampling is described in \ref Douc2005 "Douc et al. (2005)", §2.2, and resampling on the effective sample size in \ref Arulampalam2002 "Arulampalam et al. (2002)", §V-A. No free copy found.
+
+\anchor Mardia1970
+K. V. Mardia. Measures of multivariate skewness and kurtosis with applications. *Biometrika*, 57(3):519–530, 1970. [doi:10.1093/biomet/57.3.519](https://doi.org/10.1093/biomet/57.3.519). The multivariate skewness and kurtosis that mardia() returns. **Not read.** \ref Ebner2020 "Ebner and Henze (2020)", §8, gives both. No free copy found.
 
 \anchor Markley2003
 F. L. Markley. Attitude error representations for Kalman filtering. *Journal of Guidance, Control, and Dynamics*, 26(2):311–317, 2003. [doi:10.2514/2.5048](https://doi.org/10.2514/2.5048). The text checked is the NASA preprint of 2002 (NTRS 20020060647), whose reset section says the reset leaves the covariance unchanged. Free: [NASA preprint](https://ntrs.nasa.gov/citations/20020060647).

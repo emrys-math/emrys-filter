@@ -92,6 +92,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/mixture_edit.cpp
     Distributions/particle_set.cpp
     Distributions/particle_resampling.cpp
+    Distributions/mardia.cpp
     Distributions/sampling.cpp
     Distributions/draws.cpp
     Distributions/roots.cpp

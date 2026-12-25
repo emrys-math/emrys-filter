@@ -66,6 +66,7 @@ Read the index, then the decisions your change touches.
 | [rao-blackwellized-core](#rao-blackwellized-core) | Rao-Blackwellized states share one core, and upkeep keeps a state's type |
 | [density-names](#density-names) | Continuous distributions evaluate `logDensity()` and `density()`; discrete ones a `probability()` |
 | [divergences](#divergences) | Divergences are free functions over factorized views, and only Wasserstein takes a ground metric |
+| [mardia-statistics](#mardia-statistics) | `mardia()` gives a particle set's multivariate skewness and kurtosis, without a verdict |
 | [uniform-mixtures](#uniform-mixtures) | A uniform is approximated by a mixture on a regular grid, flat by default rather than moment-matched |
 | [component-first](#component-first) | A type that holds several Gaussians takes its component as its first parameter, and a hybrid state is a component |
 | [mixture-entries](#mixture-entries) | A mixture's entries are addressed by index and handed out read-only, and a reweighting callback is its own member |
@@ -781,6 +782,18 @@ Read the index, then the decisions your change touches.
 **Rejected.** Wasserstein between mixtures or particle sets, which needs an optimal-transport solver.
 
 **Where.** `Distributions/Divergence.h`.
+
+### mardia-statistics
+
+*`mardia()` gives a particle set's multivariate skewness and kurtosis, without a verdict.*
+
+**Rule.** `mardia(particles)`, also with an execution policy first, returns the skewness and kurtosis of [Mardia (1970)](../reference/bibliography.md#Mardia1970) of a `ParticleSet`, over its normalized weights and the covariance that `moments()` returns, as a `MardiaStatistics`. It fails when the weights can't be normalized or the covariance is not finite or is singular to rounding. The skewness is computed as the sum of the squared third moments of the whitened particles, linear in the count, rather than as Mardia's equal sum over pairs. It is a free function for now; #194 asks for the rule that would settle it.
+
+**Why.** The effective sample size says whether the particles represent the posterior, and nothing said whether their mean and covariance describe it, which a caller who reports them needs. The numbers come without a verdict because the published tests assume independent draws of equal weight, which particles are not after an update or a resampling, and because with thousands of particles such a test rejects departures too small to matter.
+
+**Rejected.** A verdict at a significance level, for those reasons. The statistics of a grid or a Rao-Blackwellized state, which misread the shape of a grid's cells ([rao-blackwellized-filters.md](../guide/rao-blackwellized-filters.md), Q22).
+
+**Where.** `Distributions/Mardia.h` and `docs/trust.md`.
 
 ### uniform-mixtures
 

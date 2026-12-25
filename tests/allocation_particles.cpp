@@ -13,6 +13,7 @@
 #include <EmrysFilter/Distributions/Divergence.h>
 #include <EmrysFilter/Distributions/GridGaussian.h>
 #include <EmrysFilter/Distributions/Hybrid.h>
+#include <EmrysFilter/Distributions/Mardia.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/Upkeep.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
@@ -569,7 +570,7 @@ TEST(Allocation, ParticleFilterUnderAUsersPolicyReusesItsDrawsForAnUncertainInpu
 
 // What a system with no heap runs on a particle set between filter steps allocates nothing [allocation]:
 // the set's moments and Silverman's bandwidth from them, taken one particle at a time; Roughen
-// under Sequential, which draws and moves one particle at a time; the kernel density estimate's
+// under Sequential, which draws and moves one particle at a time; mardia(); the kernel density estimate's
 // log-density, one particle at a time; drawSample() and drawSampleWithLogDensity() of it, and of a
 // Gaussian, which return one draw in a vector sized by the space; and a Monte Carlo divergence from
 // it under Sequential, which takes its draws that way and stores none.
@@ -589,6 +590,9 @@ TEST(Allocation, RoughenKernelDensityAndSingleDrawsAllocateNothing)
             auto const moments = particles.moments();
             ASSERT_TRUE(moments);
             total += moments->covarianceLower().trace();
+            auto const shape = Emrys::mardia(particles);
+            ASSERT_TRUE(shape);
+            total += shape->kurtosis;
             ASSERT_TRUE(Emrys::upkeep::roughen(rng, 0.5)(particles));
             auto const kde = particles.toDensity();
             ASSERT_TRUE(kde);

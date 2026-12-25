@@ -1,12 +1,14 @@
 // The overloads that take an execution policy on ParticleFilter and ParticleHistory (both smoothers, [smoothing]),
 // run under std::execution::par against the same call under Sequential, a propagation with a sampled input
-// ([sampled-inputs]), the batched likelihoods with an input, the steps by the measurement, a bounded repeated block,
-// and the particle filter under policies of the user's own. The evidence for [execution-policies]: a for-each (a
-// propagation, a gather, a likelihood, a Monte Carlo term) gives Sequential's result bitwise, and a reduction (a total
-// weight, an evidence, moments) matches it to rounding and is the same from run to run. Counts are several chunks
-// (internal::chunkSize) so the reductions split.
+// ([sampled-inputs]), mardia() of a set ([mardia-statistics]), the batched likelihoods with an input, the steps by the
+// measurement, a bounded repeated block, and the particle filter under policies of the user's own. The evidence for
+// [execution-policies]: a for-each (a propagation, a gather, a likelihood, a Monte Carlo term) gives Sequential's
+// result bitwise, and a reduction (a total weight, an evidence, moments) matches it to rounding and is the same from
+// run to run. Counts are several chunks (internal::chunkSize) so the reductions split.
 
 #include "parallel_problem.h"
+
+#include <limits>
 
 #if EMRYS_FILTER_TEST_STANDARD_POLICIES
 
@@ -70,6 +72,24 @@ TEST(Parallel, ParticleFilterMatchesSequential)
     drawnSequentially.propagate(0.5, first, heavyTailed);
     drawnInParallel.propagate(std::execution::par, 0.5, second, heavyTailed);
     expectSame(drawnInParallel.state().states(), drawnSequentially.state().states());
+}
+
+// Mardia's statistics are two reductions, the moments' and the whitened particles', so under par they match
+// Sequential's to rounding, and with zero-weight particles in every chunk.
+TEST(Parallel, MardiaMatchesSequential)
+{
+    auto particles = makeParticles(manyParticles, 53);
+    Eigen::ArrayXd logWeights = particles.logWeights();
+    for (Index i = 0; i < particles.size(); i += 7)
+    {
+        logWeights(i) = -std::numeric_limits<double>::infinity();
+    }
+    particles.setLogWeights(logWeights);
+    auto const sequential = Emrys::mardia(particles);
+    auto const parallel = Emrys::mardia(std::execution::par, particles);
+    ASSERT_TRUE(sequential && parallel);
+    EXPECT_NEAR(parallel->skewness, sequential->skewness, 1e-10);
+    EXPECT_NEAR(parallel->kurtosis, sequential->kurtosis, 1e-10);
 }
 
 // A resampler built from its parts runs its function per child as a for-each [resampler-shape]: under par, by

@@ -29,7 +29,8 @@
  * giving, one at a time, the components that approximate a Uniform, or the Uniform factors of a
  * Product, to fill one (UniformMixture.h, [uniform-mixtures]),
  * HybridGaussian (Hybrid.h, [imm]), and
- * ParticleSet with its KernelDensity. Fitting.h fits a mixture by expectation-maximization;
+ * ParticleSet with its KernelDensity, whose shape mardia() compares with a Gaussian's (Mardia.h,
+ * [mardia-statistics]). Fitting.h fits a mixture by expectation-maximization;
  * Upkeep.h holds the actions a caller applies to a state between steps [upkeep]; Divergence.h
  * compares two distributions [divergences]; and Conditionals.h, GridGaussian.h, and ParticleGaussian.h are
  * the Rao-Blackwellized states [rao-blackwellized-core], [rb-particle-filter]. Read Params.h first, and \ref Models
@@ -47,6 +48,7 @@
 #include <EmrysFilter/Distributions/Gamma.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/GaussianForm.h>
+#include <EmrysFilter/Distributions/Mardia.h>
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/GridGaussian.h>
 #include <EmrysFilter/Distributions/Upkeep.h>

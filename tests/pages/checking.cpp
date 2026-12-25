@@ -157,6 +157,36 @@ TEST(PagesChecking, TheBoundRunsAlongTheSimulatedTruths) {
     EXPECT_TRUE(floor.isApprox(floor.transpose(), 1e-12));
 }
 
+// Whether the particles' skewness and kurtosis are near a Gaussian's.
+template <typename Filter>
+bool shapeIsNearGaussian(Filter const & filter) {
+    // snippet: mardia
+    auto const shape = Emrys::mardia(filter.state());
+    double const d = double(filter.state().differenceDimension());
+    bool const nearGaussian =
+        shape && shape->skewness < 0.1 * d * d
+        && std::abs(shape->kurtosis / (d * (d + 2)) - 1) < 0.2;
+    // end snippet: mardia
+    return nearGaussian;
+}
+
+TEST(PagesTrust, MardiaTellsABentCloudFromAGaussianOne) {
+    auto rng = std::mt19937_64{5};
+    auto const prior = Emrys::GaussianParams<State>{
+        Eigen::Vector4d{0.0, 0.0, 1.0, 0.5},
+        Eigen::Matrix4d{Eigen::Matrix4d::Identity()}};
+    auto const particles = Emrys::ParticleSet<State>{
+        Emrys::drawSamples(prior.toDensity().value(), 20000, rng)};
+    EXPECT_TRUE(
+        shapeIsNearGaussian(Emrys::ParticleFilter{makeMotion(), particles}));
+    Eigen::MatrixXd bent = particles.states();
+    bent.row(1).array() += bent.row(0).array().square();
+    EXPECT_FALSE(shapeIsNearGaussian(
+        Emrys::ParticleFilter{
+            makeMotion(),
+            Emrys::ParticleSet<State>{State{}, bent}}));
+}
+
 struct Cruise {};
 struct Maneuvering {};
 struct Maneuver : Emrys::Named<Cruise, Maneuvering> {};
