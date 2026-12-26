@@ -191,7 +191,7 @@ TEST(RbPointMassFilter, HybridCellsMatchAnImmFilterPerCell)
     }
     Eigen::ArrayXd const expected =
         (logLikelihoods - logLikelihoods.maxCoeff()).exp() / (logLikelihoods - logLikelihoods.maxCoeff()).exp().sum();
-    EXPECT_TRUE(filter.state().toCategorical().logWeights().exp().isApprox(expected, 1e-9));
+    EXPECT_TRUE(cellProbabilities(filter.state()).isApprox(expected, 1e-9));
     for (Eigen::Index c = 0; c < grid.size(); ++c)
     {
         expectSameHybrid(filter.state().conditional(c), imm[std::size_t(c)].state(), 1e-9);

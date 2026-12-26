@@ -3025,8 +3025,8 @@ namespace internal
 
 /** How a marginal of a container of components reads the container (decisions.md [element-marginals]): the number
  * of components, each one's log-weight and component, and the container of the components'
- * marginals that the marginal's copy() makes. Specialized for MixtureParams and Mixture here, and
- * for Hybrid in Hybrid.h.
+ * marginals that the marginal's copy() makes. Specialized for MixtureParams and Mixture here, for
+ * Hybrid in Hybrid.h, and for the Rao-Blackwellized states in Conditionals.h.
  */
 template <typename Source>
 struct ElementsOf;
@@ -3085,11 +3085,11 @@ struct ElementsOf<Mixture<Component_, Allocator_>> : ElementsOf<MixtureParams<Co
  * \brief Read-only view of a subset of the coordinates of every component of a mixture or a
  * hybrid, which iterates the components and gives each one's marginal in turn (decisions.md [element-marginals]).
  *
- * Obtained from marginal() of MixtureParams, Mixture, or Hybrid, and held by \c auto: its Selection
- * is internal, so its type is never spelled, and a function that takes one takes it as a template
- * parameter. It is a random-access range whose
- * elements, made when read, hold a component's log-weight and the marginal of the component, as the
- * entries of a mixture hold its log-weight and the component: a GaussianMarginal for a %Gaussian, and
+ * Obtained from marginal() of MixtureParams, Mixture, Hybrid, or a Rao-Blackwellized state (GridGaussianParams or
+ * ParticleGaussianParams), whose components are its points' distributions over the rest, and held by \c auto: its
+ * Selection is internal, so its type is never spelled, and a function that takes one takes it as a template parameter.
+ * It is a random-access range whose elements, made when read, hold a component's log-weight and the marginal of the
+ * component, as the entries of a mixture hold its log-weight and the component: a GaussianMarginal for a %Gaussian, and
  * a MixtureMarginal of the modes for a Hybrid. Nothing is copied, and nothing allocates: the
  * selected coordinates are resolved once, here, and every component's marginal borrows them, so an
  * element must not outlive this view. Of parameters it checks their shape, each time an element is
@@ -3103,7 +3103,7 @@ struct ElementsOf<Mixture<Component_, Allocator_>> : ElementsOf<MixtureParams<Co
  * }
  * \endcode
  *
- * \tparam Source     a MixtureParams, a Mixture, or a Hybrid
+ * \tparam Source     a MixtureParams, a Mixture, a Hybrid, or an internal::RestElements of a Rao-Blackwellized state
  * \tparam Selection  an internal::Coordinates of the index sets of the selected block, from
  *                    idx() for the means and diffIdx() for the covariances, or an
  *                    internal::SharedSelection of a selection resolved already

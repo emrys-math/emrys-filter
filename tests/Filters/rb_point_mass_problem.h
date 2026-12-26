@@ -147,6 +147,19 @@ rangeFrom(Eigen::Vector2d const & p, std::size_t beacon, double bias)
     return (p - beacons[beacon]).norm() + bias;
 }
 
+// The probability of every cell of the grid of \a state, zero for one no longer live.
+template <typename GridState>
+Eigen::ArrayXd
+cellProbabilities(GridState const & state)
+{
+    Eigen::ArrayXd result = Eigen::ArrayXd::Zero(state.grid().size());
+    for (Eigen::Index i = 0; i < state.size(); ++i)
+    {
+        result(state.cell(i)) = std::exp(state.logWeight(i));
+    }
+    return result;
+}
+
 // What operator<< writes, as a string.
 template <typename T>
 std::string

@@ -510,6 +510,39 @@ public:
         return m_conditionals.conditional(i);
     }
 
+    /** \returns a read-only view of the blocks of the rest of the state that the tag path \a Path names in restSpace():
+     * a range over the particles that gives each one's log-weight, as the particles hold it, and the marginal of its
+     * %Gaussian, or of its hybrid, in turn, copying nothing (decisions.md [element-marginals]). The marginal of the
+     * rest is the mixture of them, which copy() gives as a MixtureParams, and which may have several peaks where the
+     * collapse has one mean. It checks this object's shape.
+     *
+     * \sa class MixtureMarginal
+     */
+    template <typename Path, typename... Paths>
+    [[nodiscard]] auto
+    marginal() const &
+    {
+        return internal::tagMarginal<MixtureMarginal, Path, Paths...>(internal::RestElements{*this});
+    }
+
+    /** A marginal of a temporary would outlive it. */
+    template <typename Path, typename... Paths>
+    void
+    marginal() const && = delete;
+
+    /** marginal() of one repetition of a repeated block of the rest; see GaussianParams::marginal(element). */
+    template <typename Path, internal::RepetitionChoice Choice>
+    [[nodiscard]] auto
+    marginal(Choice const & element) const &
+    {
+        return internal::elementMarginal<MixtureMarginal, Path>(internal::RestElements{*this}, element);
+    }
+
+    /** A marginal of a temporary would outlive it. */
+    template <typename Path, internal::RepetitionChoice Choice>
+    void
+    marginal(Choice const & element) const && = delete;
+
     /** \returns the probability of each mode, summed over the particles,
      * \f$ P(m) = \sum_i \hat w_i \, P(m \mid i) \f$ with the weights normalized; the weights must
      * define a distribution
@@ -698,6 +731,12 @@ private:
     /** A density checks the stamp. */
     template <typename>
     friend class internal::ValuesCheck;
+
+    /** A marginal over blocks of the rest checks the stamp. */
+    template <typename>
+    friend class internal::ShapeCheck;
+
+    friend struct internal::ConditionalsAccess;  ///< a marginal over blocks of the rest reads the conditionals
 
     friend struct internal::ParticleGaussianAccess;  ///< drawParticleGaussian() writes the parts as it draws them
     friend struct internal::ConstraintAccess;        ///< constrain() moves the particles and conditions their Gaussians

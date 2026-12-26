@@ -94,13 +94,13 @@ The cells holding most of the probability are a region of any shape, which is th
 
 ## A grid over one block
 
-`RbPointMassFilter` grids one block and carries a Gaussian of the rest of the state for each cell, updated as a Kalman filter's state would be. It takes a process model for the Gaussian blocks, and a measurement observed with a method. The gridded block still does not move, unless the model writes it too, as below. [terrain_lookup.cpp](../examples/terrain_lookup.cpp) is its worked case, and [filter-structure.md](filter-structure.md) says what it shares with the other filters.
+`RbPointMassFilter` grids one block and carries a Gaussian of the rest of the state for each cell, updated as a Kalman filter's state would be. It takes a process model for the Gaussian blocks, and a measurement observed with a method. The block at the cells is the *sampled block*, the name it has in a Rao-Blackwellized particle filter: a grid samples it at chosen values, the cells' centers, and not by random draws. It does not move unless the model writes it too, as below. The filter is built from a process model and its state, `RbPointMassFilter{model, GridGaussianParams{grid, conditional}}`, in which every cell starts equally probable with the Gaussian `conditional`, and `setWeights()` gives another prior before the filter takes the state. `state().marginal<Bias>()` is a mixture over the cells of a block of the rest, which shows several likely values where `collapsed()` gives one mean. [terrain_lookup.cpp](../examples/terrain_lookup.cpp) is its worked case, and [filter-structure.md](filter-structure.md) says what it shares with the other filters.
 
 An `RbParticleFilter` whose process model writes every block but the sampled one has a static block, and propagates as `RbPointMassFilter` does: each particle stays where it is, and its Gaussian over the rest moves. Its points are particles, so a resampler may add and move them. A set of particles with a kernel each (`DiagonalKernels` or `FullKernels`) starts as a lattice of boxes, and a resampler made by `resampler()` splits each box into smaller ones where the probability has gathered. [lattice_refinement.cpp](../examples/lattice_refinement.cpp) is the worked case, and [particle-filters.md](particle-filters.md) describes the resamplers.
 
 ## A block that moves
 
-A process model that writes the whole state, the gridded block included, moves the block: `propagate()` passes probability between the cells. Here a position on a line is gridded, and each cell carries a Gaussian of the velocity:
+A process model that writes the whole state, the sampled block included, moves the block: `propagate()` passes probability between the cells. Here a position on a line is gridded, and each cell carries a Gaussian of the velocity:
 
 <!-- snippet: tests/pages/grid_filters.cpp moving moving-step -->
 ```cpp
@@ -116,7 +116,9 @@ auto const speed = Emrys::GaussianParams<Speed>{
     Emrys::ValueVector<Speed>{1.0},
     Emrys::DifferenceMatrix<Speed>{{0.04}}};
 // The model writes the place and the speed, so the place moves.
-auto cart = Emrys::RbPointMassFilter{Emrys::ConstantVelocity<Place, Speed>{q}, Emrys::GridGaussianParams{track, speed, Emrys::PerPointCovariance{}}};
+auto cart = Emrys::RbPointMassFilter{
+    Emrys::ConstantVelocity<Place, Speed>{q},
+    Emrys::GridGaussianParams{track, speed, Emrys::PerPointCovariance{}}};
 auto const pruneCart = Emrys::upkeep::pruneBelow(1e-9);
 
 if (!cart.propagate(dt)) {
@@ -143,9 +145,9 @@ Each live cell propagates the whole state from its center. Every cell then colle
 
 ## The size of a cell
 
-An update reads the measurement at each cell's center. A likelihood that changes little across a cell judges the cell fairly there. One that changes much, from a measurement precise against the spacing, judges the whole cell by one point of it, so a cell that holds the truth can lose its weight, and be pruned, because its center lies off the measurement. A cell covariance given to the grid serves the moments and the collapse, not the update. Make the spacing small against the measurement's resolution where the number of cells allows it. Where a cell's size still matters, the position within the cell is unknown, and may be worth estimating: in a Rao-Blackwellized filter, as a block of the Gaussian part. The same holds of a static block's particles, each judged at its value whatever its kernel, which `collapsed()` adds to the block's covariance.
+An update reads the measurement at each cell's center. A likelihood that changes little across a cell judges the cell fairly there. One that changes much, from a measurement precise against the spacing, judges the whole cell by one point of it, so a cell that holds the truth can lose its weight, and be pruned, because its center lies off the measurement. A cell's covariance about its center, its kernel, given to the grid as one for every cell or one for each, serves the moments and the collapse, not the update. Make the spacing small against the measurement's resolution where the number of cells allows it. Where a cell's size still matters, the position within the cell is unknown, and may be worth estimating: in a Rao-Blackwellized filter, as a block of the Gaussian part. The same holds of a static block's particles, each judged at its value whatever its kernel, which `collapsed()` adds to the block's covariance.
 
-The library builds in no correction for the size of a cell. `RbPointMassFilter` and `RbParticleFilter` take `consider()` of a block of the Gaussian part ([considering.md](considering.md)), which offers one: a block for the offset within the cell, with mean zero and the cell's covariance, which the measurement adds to the gridded value and which each update considers. The innovation then widens by the cell's extent, and the covariance of the Gaussian part with the offset is carried. No published source applies this to a grid, and it is imperfect: the offset is never updated, although successive measurements say something of it, and its density is a Gaussian, not the cell's uniform one. `PointMassFilter` has no Gaussian part, and refuses `consider()`.
+The library builds in no correction for the size of a cell. `RbPointMassFilter` and `RbParticleFilter` take `consider()` of a block of the Gaussian part ([considering.md](considering.md)), which offers one: a block for the offset within the cell, with mean zero and the cell's covariance, which the measurement adds to the sampled value and which each update considers. The innovation then widens by the cell's extent, and the covariance of the Gaussian part with the offset is carried. No published source applies this to a grid, and it is imperfect: the offset is never updated, although successive measurements say something of it, and its density is a Gaussian, not the cell's uniform one. `PointMassFilter` has no Gaussian part, and refuses `consider()`.
 
 ## A hidden Markov model
 

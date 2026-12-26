@@ -11,7 +11,7 @@ Most of the filters share one structure, a discrete variable and a Gaussian stat
 | Kalman filter with mixture noise | inlier or outlier, memoryless | enumeration, collapsed each step |
 | Gaussian mixture filter | component index, unlabeled | enumeration, reduced |
 | IMM | maneuver regime, Markov with transition matrix $\Pi$ | enumeration, mixed through $\Pi$ |
-| Rao-Blackwellized point mass | fixed point of one block | enumeration, no mixing |
+| Rao-Blackwellized point mass | cell of one block | enumeration, no mixing |
 | Rao-Blackwellized particle | a sampled block | sampling |
 | Hidden Markov model | the whole state, Markov through $\Pi$ or a generator | enumeration, nothing Gaussian |
 
@@ -40,7 +40,7 @@ Every filter's update reports its outcome in one shape, which "Failure is a valu
 | `KalmanFilter` and the form filters | (one part) |
 | `GaussianMixtureFilter` | the component is dropped |
 | `ImmFilter`, `AmmFilter` | the mode keeps its prior Gaussian with probability 0, which the chain can revive |
-| `RbPointMassFilter` | the cell is removed; only a process model that moves the gridded block can bring it back |
+| `RbPointMassFilter` | the cell is removed; only a process model that moves the sampled block can bring it back |
 | `RbParticleFilter` | the particle keeps its Gaussian with weight 0, until resampled |
 | `ParticleFilter`, `HiddenMarkovFilter` | (no policy); an observation nothing explains leaves the weights |
 

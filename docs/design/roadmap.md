@@ -170,7 +170,7 @@ Getting the word out, once the front door is done: the README's comparison table
 Allocation [allocation]:
 
 - [ ] A Rao-Blackwellized update under mixture noise allocates each point's branches, since its result, which now owns its arrays, has no slot to keep them in.
-- [ ] A point-mass filter with a hybrid per cell, and a particle filter with a hybrid per particle, allocate at every update the IMM result they reuse across the points (rao-blackwellized-filters.md Q26), and run their points only in order (Q25).
+- [ ] A point-mass filter with a hybrid per cell, and a particle filter with a hybrid per particle, allocate at every update the IMM result they reuse across the points ([#201](https://github.com/emrys-math/emrys-filter/issues/201)).
 - [ ] The fitting and the samplers' batches build owning sample sets, which a bounded space shouldn't need.
 - [ ] `PoissonEmission`, `ExponentialEmission`, and `ArrivalInterval` copy their rates into every measurement (hidden-markov-filter.md Q5).
 - [ ] The smoothers refactorize each step's propagated covariance on every `smooth()`, and the information form builds the covariance where the root suffices. Left as they are, with reasons: the histories copy the filtered estimate into the smoothed slot at `push()`; `MixtureFitter` allocates per iteration; the measurement steps of FormSteps.h factorize the read block again after `Transform::root()`; `Transform` evaluates the function once more to size a resizable output.
@@ -187,7 +187,6 @@ Performance with no change to results:
 **Breaking**: guide questions whose likely answer breaks code or changes results, to answer first of the questions the advertised launch waits for (an answer that keeps today's behavior settles one too):
 
 - [ ] hidden-markov-filter.md Q1 (the chain first in `HiddenMarkovFilter`), Q3 (an emission in another scalar), Q6 (`persistent()` takes a probability in one chain and a rate in the other).
-- [ ] rao-blackwellized-filters.md Q1, Q3, Q4, Q8, Q11, Q19, and Q24.
 - [ ] smoothing.md Q8 (`ValueSequence::values` holds flat indices), whose favored answer is typed queries on a flat index, `has<Turn>(space, v)` (what `internal::ValueLocation::matches` does) and `indexIn<Cell>(space, v)`, the reverse of `valueOf` and `at<>()`, not a value type; Q1 under its unfavored option.
 
 ## Upstream to Eigen

@@ -196,15 +196,14 @@ concept InsertedCovariance = CovarianceExpression<T> || VarianceArgument<T>;
 
 // Here rather than in GridGaussian.h, where Doxygen 1.18 misreads the class GridGaussian after a concept defined
 // in the file.
-/** Whether \a T, however qualified, is the covariance every cell of a PointGrid has about its center, \a Matrix over
- * the block's differences, as a grid with SharedCovariance takes it: a \c std::optional of \a Matrix, none if empty, or
- * \c std::nullopt; a covariance, dense or diagonal; or a Variance or a StandardDeviation, of a scalar for every axis of
- * the block or a vector of one entry per axis (decisions.md [zero-mean-gaussians]).
+/** Whether \a T, however qualified, is the covariance every cell of a PointGrid has about its center, over
+ * the block's differences: a covariance, dense or diagonal; a Variance or a StandardDeviation, of a scalar for every
+ * axis of the block or a vector of one entry per axis (decisions.md [zero-mean-gaussians]); or \c std::nullopt for
+ * none.
  */
-template <typename T, typename Matrix>
+template <typename T>
 concept CellCovarianceArgument =
-    std::same_as<std::remove_cvref_t<T>, std::optional<Matrix>> || std::same_as<std::remove_cvref_t<T>, std::nullopt_t>
-    || CovarianceExpression<T> || VarianceArgument<T>;
+    std::same_as<std::remove_cvref_t<T>, std::nullopt_t> || CovarianceExpression<T> || VarianceArgument<T>;
 
 /** \returns \a cov, the InsertedCovariance of entries of \a rows value coordinates inserted into the block named by
  * \a Path of a space of type \a S, as a dense matrix of \a Scalar with at most \a MaxRows rows: a dense matrix itself,

@@ -162,7 +162,6 @@ class RbPointMassFilterUpdate
 public:
 
     using ArrayType = Eigen::Map<Eigen::Array<Scalar, Eigen::Dynamic, 1> const>;  ///< a per-cell array
-    using allocator_type = Allocator;  ///< where the cells and per-cell arrays come from
 
     /** An empty result whose cells and arrays come from \a allocator. */
     explicit RbPointMassFilterUpdate(Allocator const & allocator = {})
@@ -201,10 +200,10 @@ public:
     }
 
     /** \returns the allocator the cells and per-cell arrays come from */
-    [[nodiscard]] allocator_type
+    [[nodiscard]] Allocator
     get_allocator() const
     {
-        return allocator_type(m_cells.get_allocator());
+        return Allocator(m_cells.get_allocator());
     }
 
     /** \returns \f$ \log p(z) = \log \sum_c P(c) \, p(z \mid c) \f$ */
@@ -321,7 +320,8 @@ private:
  *
  * The state and the filter's scratch come from the grid's allocator (see \ref Allocation), and the
  * scratch is reused, so steps allocate nothing once one has run with as many live cells, except
- * that an update of hybrid cells allocates the IMM result it reuses from cell to cell.
+ * that an update of hybrid cells allocates the IMM result it reuses from cell to cell, and that
+ * under a policy other than Sequential each batch of hybrid cells allocates its own IMM scratch and result.
  *
  * \code
  * using State = Composite<Position, ClockBias>;
@@ -782,7 +782,9 @@ public:
 
     /** Conditions each live cell's %Gaussian on \a measurement given the cell's center, by the
      * measurement's own method, and multiplies each cell's probability by \f$ p(z \mid c) \f$.
-     * With SharedCovariance, the measurement's noise must be one %Gaussian; with
+     * With SharedCovariance, the measurement's noise must be one %Gaussian, and each cell's predicted measurement is
+     * the model's function at its mean, without a sigma-point method's correction of that mean, which is zero for a
+     * measurement affine in the rest; with
      * PerPointCovariance, each cell's branches are collapsed, as update(measurement, policy) does
      * with Collapse. If every cell has likelihood zero, the state is unchanged.
      *
@@ -926,6 +928,34 @@ public:
             return std::unexpected{updated.error()};
         }
         return result;
+    }
+
+    /** With SharedCovariance, one innovation covariance and one gain serve every cell, so there is no reduction of
+     * a cell's own branches to choose: a compile error that names PerPointCovariance.
+     */
+    template <internal::WeighsPointsOrModes M, typename Policy, typename... Results>
+    [[nodiscard]] std::expected<void, NumericError>
+    update(M const & /*measurement*/, Policy const & /*policy*/, Results &... /*result*/)
+        requires Shared
+    {
+        static_assert(
+            internal::alwaysFalse<M>,
+            "a SharedCovariance filter takes no reduction policy; use PerPointCovariance for a gate or a mixture"
+        );
+        return {};
+    }
+
+    /** The same under an execution policy. */
+    template <ExecutionPolicy P, internal::WeighsPointsOrModes M, typename Policy, typename... Results>
+    [[nodiscard]] std::expected<void, NumericError>
+    update(P && /*executionPolicy*/, M const & /*measurement*/, Policy const & /*policy*/, Results &... /*result*/)
+        requires Shared
+    {
+        static_assert(
+            internal::alwaysFalse<M>,
+            "a SharedCovariance filter takes no reduction policy; use PerPointCovariance for a gate or a mixture"
+        );
+        return {};
     }
 
     /** As update(measurement, policy), but into \a result, whose storage is reused (see

@@ -2,11 +2,11 @@
 
 /** \file
  * What the Rao-Blackwellized states share (decisions.md [rao-blackwellized-core], [rb-particle-filter]): the
- * SharedCovariance and PerPointCovariance forms, BlockSplit, which divides a state into the block fixed at points and
- * the %Gaussian rest, Conditionals, the Gaussians over the rest stored in either form, the
- * collapse of points and conditionals into one %Gaussian, and the conditioning of the rest on a
- * drawn block. GridGaussianParams and ParticleGaussianParams are built on it; the update over points is
- * Filters/RbUpdate.h. Read GridGaussian.h next.
+ * SharedCovariance and PerPointCovariance forms, RestSpaceOf, BlockSplit, which divides a state into the block fixed at
+ * points and the %Gaussian rest, Conditionals, the Gaussians over the rest stored in either form, the collapse of
+ * points and conditionals into one %Gaussian, RestElements, by which a marginal over blocks of the rest ranges over the
+ * points [element-marginals], and the conditioning of the rest on a drawn block. GridGaussianParams and
+ * ParticleGaussianParams are built on it; the update over points is Filters/RbUpdate.h. Read GridGaussian.h next.
  */
 
 #include <cmath>
@@ -24,9 +24,12 @@
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/Solve.h>
+#include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Weights.h>
+#include <EmrysFilter/Distributions/Component.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Hybrid.h>
+#include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/Params.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
@@ -40,20 +43,17 @@ namespace Emrys
 {
 
 /** \ingroup Distributions
- * One covariance for every point. In a Rao-Blackwellized filter, every point's %Gaussian over the
- * rest of the state shares a covariance: for affine dynamics and measurements whose Jacobian in
- * the rest of the state is the same at every point. In PointGrid, every cell has the same
- * covariance about its center, or none.
+ * One covariance for every point of a Rao-Blackwellized state: every point's %Gaussian over the
+ * rest of the state shares it, for affine dynamics and measurements whose Jacobian in
+ * the rest of the state is the same at every point.
  */
 struct SharedCovariance
 {};
 
 /** \ingroup Distributions
- * A covariance per point. In a Rao-Blackwellized filter, each point's %Gaussian over the rest of
- * the state has its own covariance: for measurements whose Jacobian in the rest of the state
- * depends on the point, such as one nonlinear in it. In PointGrid, each cell has its own
- * covariance about its center, as cells of different sizes do; such a grid needs a
- * PerPointCovariance filter.
+ * A covariance per point of a Rao-Blackwellized state: each point's %Gaussian over the rest of
+ * the state has its own, for measurements whose Jacobian in the rest of the state
+ * depends on the point, such as one nonlinear in it.
  */
 struct PerPointCovariance
 {};
@@ -92,6 +92,20 @@ struct ComplementOf<Space, TagPath<Tags...>>
     /** The complement's space. */
     using type = decltype(complementSubspace<Tags...>(std::declval<Space const &>()));
 };
+
+}  // namespace internal
+
+/** \ingroup Distributions
+ * The space of the rest of a state in \a State_ once a Rao-Blackwellized filter samples the block named by \a Path, a
+ * tag or a TagPath: the other blocks, in order, as a Composite, or the block itself where one is left. A distribution
+ * over the rest is written with it: <tt>GaussianParams<RestSpaceOf<State, Position>></tt>. A grid and a particle state
+ * name it \c RestSpace.
+ */
+template <Space State_, typename Path>
+using RestSpaceOf = typename internal::ComplementOf<State_, Path>::type;
+
+namespace internal
+{
 
 /** \returns the space of \a space outside the block named by the path \a P, with its sizes */
 template <typename P, typename Space>
@@ -710,6 +724,230 @@ private:
     Buffer<ConditionalType, Allocator> m_scratch;  ///< distributions being rebuilt by select(), swapped in when done
 };
 
+/** Reads the store of a Rao-Blackwellized state's conditionals. */
+struct ConditionalsAccess
+{
+    /** \returns the Conditionals of \a state */
+    template <typename State>
+    [[nodiscard]] static auto const &
+    conditionals(State const & state)
+    {
+        return state.m_conditionals;
+    }
+};
+
+/** A view of one point's %Gaussian over the rest in a state whose points share a covariance: the point's own mean and
+ * the shared covariance, read in place, which must not outlive the state's. RestElements gives it as the component of a
+ * point.
+ */
+template <typename Space_, typename Scalar_>
+class SharedConditional
+{
+public:
+
+    /// the scalar type
+    using Scalar = Scalar_;
+    /// the rest's space
+    using SpaceType = Space_;
+    /// the %Gaussian it reads
+    using ParamsType = GaussianParams<Space_, Scalar_>;
+    /// a covariance over the rest's differences
+    using MatrixType = typename ParamsType::MatrixType;
+    /// a map of the mean
+    using MeanType = Eigen::Map<typename ParamsType::VectorType const>;
+
+    static constexpr bool IsParams = false;  ///< a view, which a marginal copies
+
+    /** The %Gaussian with the mean at \a mean and the covariance \a cov. */
+    SharedConditional(MeanType const & mean, MatrixType const & cov)
+        : m_mean{mean}
+        , m_cov{&cov}
+    {}
+
+    /** \returns the point's mean */
+    [[nodiscard]] MeanType
+    mean() const
+    {
+        return m_mean;
+    }
+
+    /** \returns the covariance the points share, of which the lower triangle is read */
+    [[nodiscard]] MatrixType const &
+    covarianceLower() const
+    {
+        return *m_cov;
+    }
+
+private:
+
+    MeanType m_mean;           ///< the point's column of the means
+    MatrixType const * m_cov;  ///< the shared covariance
+};
+
+}  // namespace internal
+
+/** ComponentTraits of a point's %Gaussian read in place, which has a marginal and no more: it is no Component. */
+template <typename Space_, typename Scalar_>
+struct ComponentTraits<internal::SharedConditional<Space_, Scalar_>>
+{
+    /** A marginal of one point's %Gaussian, which borrows the selection the marginal of the state resolved as
+     * \a Selection.
+     */
+    template <typename Selection, typename SubSpace>
+    using MarginalType = GaussianMarginal<internal::SharedConditional<Space_, Scalar_>, Selection, SubSpace>;
+};
+
+namespace internal
+{
+
+/** A view of a Rao-Blackwellized state, a GridGaussianParams or a ParticleGaussianParams, as its points'
+ * distributions over the rest with the points' weights: the source of a marginal over blocks of the rest (decisions.md
+ * [element-marginals]). It checks the state's shape.
+ */
+template <typename State>
+class RestElements
+{
+    /// the state's conditionals
+    using Store = std::remove_cvref_t<decltype(ConditionalsAccess::conditionals(std::declval<State const &>()))>;
+
+public:
+
+    /// the scalar type
+    using Scalar = typename State::Scalar;
+    /// the rest's space
+    using SpaceType = typename State::RestSpace;
+    /// the state's allocator
+    using allocator_type = typename State::allocator_type;
+
+    /** A point's distribution over the rest: the one it stores, or a view of its mean and the shared covariance. */
+    using ComponentType =
+        std::conditional_t<Store::Shared, SharedConditional<SpaceType, Scalar>, typename Store::ConditionalType>;
+
+    static constexpr bool IsParams = false;  ///< a view, which a marginal copies
+
+    /// the length of a value of the rest, or Eigen::Dynamic
+    static constexpr int ValueDimensionAtCompileTime = valueDimensionAtCompileTime<SpaceType>;
+
+    /// a bound on the length of a value of the rest, or Eigen::Dynamic
+    static constexpr int MaxValueDimensionAtCompileTime = maxValueDimensionAtCompileTime<SpaceType>;
+
+    /// the length of a difference of the rest, or Eigen::Dynamic
+    static constexpr int DifferenceDimensionAtCompileTime = valueDimensionAtCompileTime<DifferenceSpace<SpaceType>>;
+
+    /// a bound on the length of a difference of the rest, or Eigen::Dynamic
+    static constexpr int MaxDifferenceDimensionAtCompileTime =
+        maxValueDimensionAtCompileTime<DifferenceSpace<SpaceType>>;
+
+    /** Views \a state, which outlives this. */
+    explicit RestElements(State const & state)
+        : m_state{state}
+    {}
+
+    /** \returns the rest's space */
+    [[nodiscard]] SpaceType const &
+    space() const
+    {
+        return m_state.get().restSpace();
+    }
+
+    /** \returns the length of a value of the rest */
+    [[nodiscard]] Eigen::Index
+    valueDimension() const
+    {
+        return Emrys::valueDimension(space());
+    }
+
+    /** \returns the length of a difference of the rest */
+    [[nodiscard]] Eigen::Index
+    differenceDimension() const
+    {
+        return Emrys::differenceDimension(space());
+    }
+
+    /** \returns the number of points */
+    [[nodiscard]] Eigen::Index
+    size() const
+    {
+        return m_state.get().size();
+    }
+
+    /** \returns the state's allocator */
+    [[nodiscard]] allocator_type
+    get_allocator() const
+    {
+        return m_state.get().get_allocator();
+    }
+
+    /** \returns the log-weight of point \a i */
+    [[nodiscard]] Scalar
+    logWeight(Eigen::Index i) const
+    {
+        return m_state.get().logWeight(i);
+    }
+
+    /** \returns the distribution of point \a i, by reference, or a view where the points share a covariance */
+    [[nodiscard]] decltype(auto)
+    component(Eigen::Index i) const
+    {
+        Store const & store = ConditionalsAccess::conditionals(m_state.get());
+        if constexpr (Store::Shared)
+        {
+            auto const means = store.means();
+            return ComponentType{
+                typename ComponentType::MeanType{means.data() + i * means.rows(), means.rows()},
+                store.sharedCovariance()
+            };
+        }
+        else
+        {
+            return store.conditional(i);
+        }
+    }
+
+private:
+
+    ShapeCheck<State> m_state;  ///< the state, checked for a change of its points
+};
+
+/** ElementsOf of a Rao-Blackwellized state's points, whose components are their distributions over the rest. */
+template <typename State>
+struct ElementsOf<RestElements<State>>
+{
+    /** The mixture of components whose parameters are \a ComponentParams, which copy() makes. */
+    template <typename ComponentParams>
+    using CopyType = MixtureParams<Density<ComponentParams>, typename State::allocator_type>;
+
+    /** \returns the log-weight of point \a i of \a source */
+    [[nodiscard]] static auto
+    logWeight(RestElements<State> const & source, Eigen::Index i)
+    {
+        return source.logWeight(i);
+    }
+
+    /** \returns the distribution of point \a i of \a source over the rest */
+    [[nodiscard]] static decltype(auto)
+    component(RestElements<State> const & source, Eigen::Index i)
+    {
+        return source.component(i);
+    }
+
+    /** \returns a mixture of the parameters of each of \a marginal's components, with the points' log-weights, in
+     * storage from \a allocator
+     */
+    template <typename Marginal>
+    [[nodiscard]] static auto
+    copy(RestElements<State> const &, Marginal const & marginal, typename State::allocator_type const & allocator)
+    {
+        auto result = CopyType<typename Marginal::ComponentMarginalType::ParamsType>{marginal.space(), allocator};
+        result.reserve(marginal.size());
+        for (auto const & element : marginal)
+        {
+            result.add(element.logWeight, element.component.copy());
+        }
+        return result;
+    }
+};
+
 /** \returns \a f applied to point \a i of \a points: its value, as a vector.
  *
  * An update given the point takes the value alone, whatever the point's kernel: the measurement is evaluated at
@@ -721,9 +959,9 @@ private:
  * <tt>sampledSpace()</tt>, <tt>restSpace()</tt>, <tt>sampledRows()</tt>, <tt>restIndices()</tt>,
  * <tt>sampledDifferenceRows()</tt>, <tt>restDifferenceIndices()</tt>, <tt>size()</tt>,
  * and <tt>center(i)</tt>, with the types \c SpaceType, \c PathType, \c SampledSpace, and \c Scalar,
- * and \c HasKernels, whether a point may have a kernel covariance, which the collapse reads. Points that may
- * also have <tt>addKernel(i, weight, block)</tt>, which adds \c weight times the kernel of point \c i, if it has
- * one, to at least the lower triangle of \c block, a covariance of the sampled block's differences.
+ * and \c HasKernels, whether the points have kernel covariances, which the collapse reads. Points that do
+ * also have <tt>addKernel(i, weight, block)</tt>, which adds \c weight times the kernel of point \c i to at least the
+ * lower triangle of \c block, a covariance of the sampled block's differences.
  */
 template <typename Points, typename F>
 [[nodiscard]] auto

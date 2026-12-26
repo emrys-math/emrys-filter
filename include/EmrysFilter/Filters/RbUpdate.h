@@ -171,6 +171,10 @@ struct PointLikelihoodsAccess
  * approximation, exact where the conditional space has an identity reset, and
  * PerPointCovariance applies it per point.
  *
+ * Under a sigma-point method each point's predicted measurement is the model's function at the point's mean, without
+ * the method's correction of the mean for the function's curvature, which PerPointCovariance includes. For a
+ * measurement affine in the rest, the case this form is for, the correction is zero.
+ *
  * \returns nothing, or the error of innovationCholesky(), with \a posterior unspecified, if the
  *          shared innovation covariance does not factorize after the measurement's repair
  *          (decisions.md [innovation-cholesky])

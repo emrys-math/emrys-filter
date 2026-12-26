@@ -144,7 +144,7 @@ Entries come from three places: a design decision that defers something for lack
 
 ## Needs without a research question
 
-Some gaps are implementation, with the literature already settled; they belong in an issue, not here, and a pull request citing the source is welcome: a Rao-Blackwellized particle filter that samples a switching model's mode sequence (Chen and Liu, 2000; Doucet, Gordon, and Krishnamurthy, 2001); an inverse regularized incomplete gamma for Eigen.
+Some gaps are implementation, with the literature already settled; they belong in an issue, not here, and a pull request citing the source is welcome: a Rao-Blackwellized particle filter that samples a switching model's mode sequence (Chen and Liu, 2000; Doucet, Gordon, and Krishnamurthy, 2001), which is [#213](https://github.com/emrys-math/emrys-filter/issues/213); an inverse regularized incomplete gamma for Eigen.
 
 ## Resolved
 

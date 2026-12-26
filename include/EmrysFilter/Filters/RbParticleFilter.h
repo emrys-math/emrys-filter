@@ -106,7 +106,6 @@ class RbParticleFilterUpdate
 public:
 
     using ArrayType = Eigen::Map<Eigen::Array<Scalar, Eigen::Dynamic, 1> const>;  ///< a per-particle array
-    using allocator_type = Allocator;  ///< where the per-particle arrays come from
 
     /** An empty result whose arrays come from \a allocator. */
     explicit RbParticleFilterUpdate(Allocator const & allocator = {})
@@ -137,10 +136,10 @@ public:
     }
 
     /** \returns the allocator the per-particle arrays come from */
-    [[nodiscard]] allocator_type
+    [[nodiscard]] Allocator
     get_allocator() const
     {
-        return allocator_type(m_points.logLikelihoodData.get_allocator());
+        return Allocator(m_points.logLikelihoodData.get_allocator());
     }
 
     /** \returns \f$ \log \sum_i \hat w_i \, p(z \mid i) \f$, with the prior weights normalized */
@@ -228,15 +227,16 @@ private:
  * Its scratch (the draws, the posterior Gaussians, and the per-particle likelihoods) comes from
  * the state's allocator and is reused, so its steps allocate nothing once it has run one at a
  * steady number of particles (see \ref Allocation), except that an update of hybrid particles
- * allocates the IMM result it reuses from particle to particle. The scratch of step(),
+ * allocates the IMM result it reuses from particle to particle, and that under a policy other than
+ * Sequential each batch of hybrid particles allocates its own IMM scratch and result. The scratch of step(),
  * auxiliaryStep(), and metropolisMove(), with the record of a step, is grown by the first of them.
  *
  * \code
  * using State = Composite<Position, Velocity>;
  * auto initial = drawParticleGaussian<Position>(prior, 500, rng);
  * auto filter =
- *     RbParticleFilter{ConstantVelocity<Position, Velocity>{0.1},
- * std::move(initial)}; filter.propagate(dt, rng);
+ *     RbParticleFilter{ConstantVelocity<Position, Velocity>{0.1}, std::move(initial)};
+ * filter.propagate(dt, rng);
  * auto const updated = filter.update(range);  // nonlinear in Position
  * upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))(filter.state());
  * filter.state().toDensity()->collapsed();
@@ -563,7 +563,9 @@ public:
 
     /** Conditions each particle's %Gaussian on \a measurement given the particle, by the
      * measurement's own method, and multiplies each particle's weight by \f$ p(z \mid i) \f$.
-     * With SharedCovariance, the measurement's noise must be one %Gaussian; with
+     * With SharedCovariance, the measurement's noise must be one %Gaussian, and each particle's predicted measurement
+     * is the model's function at its mean, without a sigma-point method's correction of that mean, which is zero for a
+     * measurement affine in the rest; with
      * PerPointCovariance, each particle's branches are collapsed, as update(measurement, policy)
      * does with Collapse. If no particle can explain the observation, the state is unchanged.
      *
@@ -707,6 +709,34 @@ public:
             return std::unexpected{updated.error()};
         }
         return result;
+    }
+
+    /** With SharedCovariance, one innovation covariance and one gain serve every particle, so there is no reduction of
+     * a particle's own branches to choose: a compile error that names PerPointCovariance.
+     */
+    template <internal::WeighsPointsOrModes M, typename Policy, typename... Results>
+    [[nodiscard]] std::expected<void, NumericError>
+    update(M const & /*measurement*/, Policy const & /*policy*/, Results &... /*result*/)
+        requires Shared
+    {
+        static_assert(
+            internal::alwaysFalse<M>,
+            "a SharedCovariance filter takes no reduction policy; use PerPointCovariance for a gate or a mixture"
+        );
+        return {};
+    }
+
+    /** The same under an execution policy. */
+    template <ExecutionPolicy P, internal::WeighsPointsOrModes M, typename Policy, typename... Results>
+    [[nodiscard]] std::expected<void, NumericError>
+    update(P && /*executionPolicy*/, M const & /*measurement*/, Policy const & /*policy*/, Results &... /*result*/)
+        requires Shared
+    {
+        static_assert(
+            internal::alwaysFalse<M>,
+            "a SharedCovariance filter takes no reduction policy; use PerPointCovariance for a gate or a mixture"
+        );
+        return {};
     }
 
     /** As update(measurement, policy), but into \a result, whose storage is reused (see

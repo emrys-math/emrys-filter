@@ -21,7 +21,7 @@ Each entry says what the library does now, the choice, the argument for each sid
 
 *From the design review of the Rao-Blackwellized filters, 2026-12-26 [rb-point-mass].*
 
-**Now.** A known displacement, such as a dead-reckoned step in terrain-aided navigation, moves a gridded block through the process model, whose propagation needs noise wide against the cells and loses probability at the grid's edge.
+**Now.** A known displacement, such as a dead-reckoned step in terrain-aided navigation, moves the sampled block through the process model, whose propagation needs noise wide against the cells and loses probability at the grid's edge.
 
 **The choice.** Whether a grid can move as a whole: every center shifted by the displacement, as Bergman (1999), §5.2.3, does before the convolution.
 

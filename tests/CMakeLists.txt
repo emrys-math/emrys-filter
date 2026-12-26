@@ -100,6 +100,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/gaussian_subspace.cpp
     Distributions/mixture_subspace.cpp
     Distributions/particle_subspace.cpp
+    Distributions/rb_marginals.cpp
     Distributions/fitting.cpp
     Distributions/gaussian_space.cpp
     Distributions/space_distributions.cpp

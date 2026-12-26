@@ -30,11 +30,11 @@
  * Product, to fill one (UniformMixture.h, [uniform-mixtures]),
  * HybridGaussian (Hybrid.h, [imm]), and
  * ParticleSet with its KernelDensity, whose shape mardia() compares with a Gaussian's (Mardia.h,
- * [mardia-statistics]). Fitting.h fits a mixture by expectation-maximization;
- * Upkeep.h holds the actions a caller applies to a state between steps [upkeep]; Divergence.h
- * compares two distributions [divergences]; and Conditionals.h, GridGaussian.h, and ParticleGaussian.h are
- * the Rao-Blackwellized states [rao-blackwellized-core], [rb-particle-filter]. Read Params.h first, and \ref Models
- * next.
+ * [mardia-statistics]), and Kernels.h names the forms of the kernels that particles and a grid's cells have. Fitting.h
+ * fits a mixture by expectation-maximization; Upkeep.h holds the actions a caller applies to a state between steps
+ * [upkeep]; Divergence.h compares two distributions [divergences]; and Conditionals.h, GridGaussian.h, and
+ * ParticleGaussian.h are the Rao-Blackwellized states [rao-blackwellized-core], [rb-particle-filter]. Read Params.h
+ * first, and \ref Models next.
  *
  */
 
@@ -56,6 +56,7 @@
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/InverseGamma.h>
 #include <EmrysFilter/Distributions/InverseWishart.h>
+#include <EmrysFilter/Distributions/Kernels.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/ParticleGaussian.h>
 #include <EmrysFilter/Distributions/Params.h>

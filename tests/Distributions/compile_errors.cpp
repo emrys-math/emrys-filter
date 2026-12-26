@@ -794,7 +794,7 @@ conditionalNotAFactor()
 
 // Grids, chains, and divergences.
 
-#if defined(POINT_GRID_COVARIANCE)  // static_assert: GridGaussian.h: the cell covariance is SharedCovariance or
+#if defined(POINT_GRID_COVARIANCE)  // static_assert: GridGaussian.h: a grid's kernels are NoKernel, SharedKernel, or
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::PointGrid<State, Position, Emrys::Finite<4>, int>);
 #endif
 
@@ -849,12 +849,31 @@ using Density = decltype(std::declval<Emrys::GridGaussianParams<Emrys::PointGrid
                              .toDensity());
 #endif
 
+#if defined(GRID_GAUSSIAN_MARGINAL_OF_TEMPORARY)  // deleted: GridGaussian.h: marginal() const &&
+using Marginal = decltype(std::declval<Emrys::GridGaussianParams<Emrys::PointGrid<State, Position, Emrys::Finite<4>>>>()
+                              .marginal<Speed>());
+#endif
+
+#if defined(GRID_GAUSSIAN_ELEMENT_OF_TEMPORARY)  // deleted: GridGaussian.h: marginal(Choice const & element) const &&
+using Marginal = decltype(std::declval<Emrys::GridGaussianParams<Emrys::PointGrid<State, Position, Emrys::Finite<4>>>>()
+                              .marginal<Speed>(Eigen::Index{0}));
+#endif
+
 #if defined(PARTICLE_GAUSSIAN_COVARIANCE)  // static_assert: ParticleGaussian.h: the covariance is SharedCovariance or
 [[maybe_unused]] constexpr auto size = sizeof(Emrys::ParticleGaussianParams<State, Position, int>);
 #endif
 
 #if defined(PARTICLE_GAUSSIAN_DENSITY_OF_TEMPORARY)  // deleted: ParticleGaussian.h: toDensity() const &&
 using Density = decltype(std::declval<Emrys::ParticleGaussianParams<State, Position>>().toDensity());
+#endif
+
+#if defined(PARTICLE_GAUSSIAN_MARGINAL_OF_TEMPORARY)  // deleted: ParticleGaussian.h: marginal() const &&
+using Marginal = decltype(std::declval<Emrys::ParticleGaussianParams<State, Position>>().marginal<Speed>());
+#endif
+
+#if defined(RB_PARTICLE_ELEMENT_OF_TEMPORARY)  // deleted: ParticleGaussian.h: marginal(Choice const & element) const &&
+using Marginal =
+    decltype(std::declval<Emrys::ParticleGaussianParams<State, Position>>().marginal<Speed>(Eigen::Index{0}));
 #endif
 
 #if defined(PARTICLE_GAUSSIAN_COMPONENT)  // static_assert: ParticleGaussian.h: a particle holds a Gaussian or a

@@ -166,7 +166,7 @@ expectMatchesKalmanFiltersPerCell()
     }
     Eigen::ArrayXd const expected =
         (logLikelihoods - logLikelihoods.maxCoeff()).exp() / (logLikelihoods - logLikelihoods.maxCoeff()).exp().sum();
-    EXPECT_TRUE(filter.state().toCategorical().logWeights().exp().isApprox(expected, 1e-9));
+    EXPECT_TRUE(cellProbabilities(filter.state()).isApprox(expected, 1e-9));
     if constexpr (std::is_same_v<Covariance, SharedCovariance>)
     {
         EXPECT_EQ(filter.state().sharedCovariance(), filter.state().conditional(0).covarianceLower());
@@ -277,8 +277,8 @@ expectFixedStepMatchesTheStep()
     };
 
     auto const expectSame = [&](auto const & filter, auto const & expected, double tolerance) {
-        Eigen::ArrayXd const probabilities = filter.state().toCategorical().logWeights().exp();
-        EXPECT_LE((probabilities - expected.state().toCategorical().logWeights().exp()).matrix().norm(), tolerance);
+        Eigen::ArrayXd const probabilities = cellProbabilities(filter.state());
+        EXPECT_LE((probabilities - cellProbabilities(expected.state())).matrix().norm(), tolerance);
         for (Eigen::Index c = 0; c < grid.size(); ++c)
         {
             auto const & cell = filter.state().conditional(c);
@@ -397,9 +397,8 @@ TEST(RbPointMassFilter, LocalizesOnAFineGrid)
     auto const xWeights = state.marginal<GridAxis<Position, 0>>();
     auto const x = xWeights.toDensity().value();
     EXPECT_NEAR(double(x.mostProbable()) - 50, truth(0), 1.0);
-    EXPECT_TRUE(
-        x.probabilities().isApprox(state.toCategorical().marginal<GridAxis<Position, 0>>().logWeights().exp(), 1e-12)
-    );
+    auto const everyCell = Emrys::CategoricalParams{state.grid().cells(), cellProbabilities(state).log().eval()};
+    EXPECT_TRUE(x.probabilities().isApprox(everyCell.marginal<GridAxis<Position, 0>>().logWeights().exp(), 1e-12));
 
     // Pruning removes all but the cells that matter, and the estimate barely moves. The cells
     // left keep their Gaussians.
@@ -501,14 +500,14 @@ TEST(RbPointMassFilter, ASharedCellCovarianceTakesItsSpread)
 {
     auto const centers = Eigen::Matrix<double, 2, 3>{{-5, 0, 8}, {2, 0, -3}};
     auto const bySpread = pointGrid<State, Position>(centers, Emrys::StandardDeviation{0.5});
-    static_assert(std::is_same_v<decltype(bySpread)::CellCovarianceType, SharedCovariance>);
+    static_assert(std::is_same_v<decltype(bySpread)::KernelsType, Emrys::SharedKernel>);
     EXPECT_EQ(bySpread.cellCovariance(1), 0.25 * Eigen::Matrix2d::Identity());
     auto const byDiagonal = pointGrid<State, Position>(centers, Eigen::Vector2d{1.0, 2.0}.asDiagonal());
     EXPECT_EQ(byDiagonal.cellCovariance(0), Eigen::Matrix2d(Eigen::Vector2d{1.0, 2.0}.asDiagonal()));
     auto const byMatrix = pointGrid<State, Position>(centers, Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.5}});
     EXPECT_EQ(byMatrix.cellCovariance(2), (Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.5}}));
-    EXPECT_FALSE((pointGrid<State, Position>(centers).hasCellCovariance()));
-    EXPECT_FALSE((pointGrid<State, Position>(centers, std::nullopt).hasCellCovariance()));
+    static_assert(!decltype(pointGrid<State, Position>(centers))::HasKernels);
+    static_assert(!decltype(pointGrid<State, Position>(centers, std::nullopt))::HasKernels);
 
     // A regular grid's cells, each uniform over its extent, have the variances of the spacing squared over 12.
     auto const spacing = Eigen::Vector2d{1.0, 2.0};
@@ -518,7 +517,7 @@ TEST(RbPointMassFilter, ASharedCellCovarianceTakesItsSpread)
         {3, 1},
         Emrys::Variance{spacing.array().square() / 12.0}
     );
-    static_assert(std::is_same_v<decltype(regular)::CellCovarianceType, SharedCovariance>);
+    static_assert(std::is_same_v<decltype(regular)::KernelsType, Emrys::SharedKernel>);
     EXPECT_TRUE(
         regular.cellCovariance(0).isApprox(Eigen::Matrix2d(Eigen::Vector2d{1.0 / 12.0, 4.0 / 12.0}.asDiagonal()))
     );
@@ -537,7 +536,7 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
         Eigen::Matrix2d{{4.0, -1.0}, {-1.0, 2.0}}
     };
     auto const grid = pointGrid<State, Position>(centers, covariances);
-    static_assert(std::is_same_v<decltype(grid)::CellCovarianceType, PerPointCovariance>);
+    static_assert(std::is_same_v<decltype(grid)::KernelsType, Emrys::KernelPerCell>);
     EXPECT_EQ(grid.cellCovariance(2), covariances[2]);
 
     // A regular grid takes covariances per cell in flat-index order too.
@@ -547,7 +546,7 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
         {3, 1},
         std::span<Eigen::Matrix2d const>{covariances}
     );
-    static_assert(std::is_same_v<decltype(regular)::CellCovarianceType, PerPointCovariance>);
+    static_assert(std::is_same_v<decltype(regular)::KernelsType, Emrys::KernelPerCell>);
     EXPECT_EQ(regular.center(2), (Eigen::Vector2d{-3, 0}));
     EXPECT_EQ(regular.cellCovariance(1), covariances[1]);
     auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), PerPointCovariance{}}};
@@ -572,7 +571,7 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
         joint(c) = std::exp(expected->logLikelihood()) / 3;
     }
     Eigen::Array3d const p = joint / joint.sum();
-    EXPECT_TRUE(filter.state().toCategorical().logWeights().exp().isApprox(p, 1e-12));
+    EXPECT_TRUE(cellProbabilities(filter.state()).isApprox(p, 1e-12));
 
     // One covariance for every cell takes the same grid: the range is affine in the rest with one Jacobian, so
     // the shared update is each cell's own.
@@ -580,7 +579,7 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
     auto const sharedResult = shared.update(makeRange(z, beacons[1], methods::linearized()));
     ASSERT_TRUE(sharedResult);
     EXPECT_TRUE(sharedResult->logLikelihoods().isApprox(result->logLikelihoods(), 1e-12));
-    EXPECT_TRUE(shared.state().toCategorical().logWeights().exp().isApprox(p, 1e-12));
+    EXPECT_TRUE(cellProbabilities(shared.state()).isApprox(p, 1e-12));
 
     // Collapsing weights each cell's covariance by its probability.
     Eigen::Vector2d mean = Eigen::Vector2d::Zero();
@@ -689,7 +688,36 @@ TEST(GridGaussian, ItsDensityChecksTheCells)
     EXPECT_NE(printed(perCell).find("not positive definite"), std::string::npos) << printed(perCell);
 }
 
+// A regular grid over a heading covers at most one period: all of it, whatever the rounding of the spacing, or an arc.
+TEST(RegularGrid, CoversAPeriodicAxisAtMostOnce)
+{
+    struct Heading : RadiansPi<1>
+    {};
+
+    using Pose = Composite<Heading, Bias>;
+    for (Eigen::Index const count : {3, 7, 360, 1009})
+    {
+        auto const around = regularGrid<Pose, Heading>(Vector1{0.0}, Vector1{2 * pi / double(count)}, {count});
+        EXPECT_EQ(around.size(), count);
+    }
+    auto const arc = regularGrid<Pose, Heading>(Vector1{3.0}, Vector1{0.1}, {5});
+    EXPECT_NEAR(arc.center(4)(0), 3.4 - 2 * pi, 1e-12);
+}
+
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG) && !defined(EIGEN_NO_DEBUG)
+
+// Past one period two cells would hold the same headings.
+TEST(RegularGridDeathTest, RefusesMoreThanOnePeriod)
+{
+    struct Heading : RadiansPi<1>
+    {};
+
+    using Pose = Composite<Heading, Bias>;
+    EXPECT_DEATH(
+        (std::ignore = regularGrid<Pose, Heading>(Vector1{0.0}, Vector1{2 * pi / 36}, {37})),
+        "more than one period"
+    );
+}
 
 TEST(GridGaussianDeathTest, ADensityReadAfterAStepFails)
 {

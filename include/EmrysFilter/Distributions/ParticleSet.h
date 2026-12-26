@@ -44,6 +44,7 @@
 #include <EmrysFilter/Distributions/Draws.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/KernelDensity.h>
+#include <EmrysFilter/Distributions/Kernels.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/Roots.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
@@ -57,38 +58,6 @@
 
 namespace Emrys
 {
-
-/** \ingroup Distributions
- * \brief The kernels of a ParticleSet whose particles share one, the bandwidth of its kernel density estimate:
- * the default (decisions.md [resampler-shape]).
- */
-struct SharedKernel
-{};
-
-/** \ingroup Distributions
- * \brief The kernels of a ParticleSet whose particles each have one, a covariance about the particle with no
- * correlation between differences, held as its variances, one per difference: the spread of a box along each axis,
- * as a lattice's cells have (decisions.md [resampler-shape]).
- */
-struct DiagonalKernels
-{};
-
-/** \ingroup Distributions
- * \brief The kernels of a ParticleSet whose particles each have one, a covariance of its own about the particle
- * (decisions.md [resampler-shape]).
- */
-struct FullKernels
-{};
-
-namespace internal
-{
-
-/** SharedKernel, DiagonalKernels, or FullKernels. */
-template <typename K>
-concept KernelForm =
-    std::is_same_v<K, SharedKernel> || std::is_same_v<K, DiagonalKernels> || std::is_same_v<K, FullKernels>;
-
-}  // namespace internal
 
 template <Space Space_, typename Kernels_, RealScalar Scalar_, typename Allocator_>
 class ParticleSet;

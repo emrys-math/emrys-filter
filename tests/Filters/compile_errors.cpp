@@ -698,6 +698,34 @@ immKeeps()
 }
 #endif
 
+#if defined(RB_PARTICLE_SHARED_POLICY)  // static_assert: RbParticleFilter.h: a SharedCovariance filter takes no
+[[maybe_unused]] void
+rbParticleSharedPolicy()
+{
+    auto filter = makeRbParticle();
+    [[maybe_unused]] auto const updated =
+        filter.update(makeFix(Emrys::methods::linearized(), makeNoise()), Emrys::reductions::gate(0.99));
+}
+#endif
+
+#if defined(RB_POINT_MASS_SHARED_POLICY)  // static_assert: RbPointMassFilter.h: a SharedCovariance filter takes no
+[[maybe_unused]] void
+rbPointMassSharedPolicy()
+{
+    auto const grid = Emrys::regularGrid<Position>(State{}, Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {3, 4});
+    using Rest = Emrys::RestSpaceOf<State, Position>;
+    auto filter = Emrys::RbPointMassFilter{
+        Emrys::RandomWalk<Velocity>{0.1},
+        Emrys::GridGaussianParams{
+            grid,
+            Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+        }
+    };
+    [[maybe_unused]] auto const updated =
+        filter.update(makeFix(Emrys::methods::linearized(), makeNoise()), Emrys::reductions::gate(0.99));
+}
+#endif
+
 #if defined(RB_KEEPS_BRANCHES)  // static_assert: RbUpdate.h: a Rao-Blackwellized filter keeps one Gaussian per point
 [[maybe_unused]] void
 rbKeeps()
@@ -735,83 +763,6 @@ mixtureOfImmsInParallel()
         Emrys::MixtureParams<Emrys::Hybrid<Emrys::Gaussian<State>, Maneuver>>{}
     };
     bank.propagate(InOrder{}, 1.0);
-}
-#endif
-
-#if defined(RB_POINT_MASS_HYBRID_IN_PARALLEL)  // static_assert: RbPointMassFilter.h: a cell's IMM step writes the
-// A policy of the user's own, since libc++ has no std::execution::par.
-struct InOrder
-{
-    template <typename F>
-    void
-    forEachIndex(Eigen::Index count, F const & f) const
-    {
-        for (Eigen::Index i = 0; i < count; ++i)
-        {
-            f(i);
-        }
-    }
-};
-
-[[maybe_unused]] void
-rbPointMassHybridInParallel()
-{
-    auto const grid = Emrys::regularGrid<Position>(State{}, Eigen::Vector2d::Zero(), Eigen::Vector2d::Ones(), {3, 4});
-    using Rest = typename decltype(grid)::RestSpace;
-    auto filter = Emrys::RbPointMassFilter{
-        Emrys::ContinuousTimeMarkovChain<Maneuver>::persistent(0.1),
-        Emrys::byMode<Maneuver>(
-            Emrys::when<Cruise>(Emrys::RandomWalk<Velocity>{0.1}),
-            Emrys::when<Turn>(Emrys::RandomWalk<Velocity>{1.0})
-        ),
-        Emrys::GridGaussianParams{
-            grid,
-            Emrys::HybridGaussianParams<Rest, Maneuver>{
-                Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.5, 0.5}),
-                Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
-            }
-        }
-    };
-    filter.propagate(InOrder{}, 1.0);
-}
-#endif
-
-#if defined(RB_PARTICLE_HYBRID_IN_PARALLEL)  // static_assert: RbParticleFilter.h: a particle's IMM step writes the
-// A policy of the user's own, since libc++ has no std::execution::par.
-struct InOrder
-{
-    template <typename F>
-    void
-    forEachIndex(Eigen::Index count, F const & f) const
-    {
-        for (Eigen::Index i = 0; i < count; ++i)
-        {
-            f(i);
-        }
-    }
-};
-
-[[maybe_unused]] void
-rbParticleHybridInParallel()
-{
-    using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
-    auto filter = Emrys::RbParticleFilter{
-        Emrys::ContinuousTimeMarkovChain<Maneuver>::persistent(0.1),
-        Emrys::byMode<Maneuver>(
-            Emrys::when<Cruise>(Emrys::ConstantVelocity<Position, Velocity>{0.1}),
-            Emrys::when<Turn>(Emrys::ConstantVelocity<Position, Velocity>{1.0})
-        ),
-        Emrys::particleGaussian<Position>(
-            State{},
-            Emrys::ParticleSet<Position>{Eigen::Matrix<double, 2, 3>::Zero()},
-            Emrys::HybridGaussianParams<Rest, Maneuver>{
-                Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.5, 0.5}),
-                Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
-            }
-        )
-    };
-    auto rng = std::mt19937_64{1};
-    [[maybe_unused]] auto const moved = filter.propagate(InOrder{}, 1.0, rng);
 }
 #endif
 
