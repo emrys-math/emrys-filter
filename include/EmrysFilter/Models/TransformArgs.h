@@ -142,10 +142,6 @@ template <int AffineSize, int AffineMaxSize, typename Points>
 inline constexpr bool isFactoredAt<FactoredAt<AffineSize, AffineMaxSize, Points>>{true};
 /// \endcond
 
-/** Sum of \a Sizes, or \c Eigen::Dynamic if any is. */
-template <int... Sizes>
-inline constexpr int sizeSum = (false || ... || (Sizes == Eigen::Dynamic)) ? Eigen::Dynamic : (0 + ... + Sizes);
-
 /** Product of \a A and \a B, or \c Eigen::Dynamic if either is. */
 template <int A, int B>
 inline constexpr int sizeProduct = A == Eigen::Dynamic || B == Eigen::Dynamic ? Eigen::Dynamic : A * B;

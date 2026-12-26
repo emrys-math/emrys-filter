@@ -21,6 +21,7 @@
 #include <EmrysFilter/Filters/ImmFilter.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
+#include <EmrysFilter/Filters/RbForms.h>
 #include <EmrysFilter/Filters/RbUpdate.h>
 #include <EmrysFilter/Models/Reduction.h>
 #include <EmrysFilter/Models/Transform.h>
@@ -32,17 +33,25 @@ namespace Emrys
 namespace internal
 {
 
-/** A cell's distribution under \a Model over the rest of \a Grid's state: a %Gaussian, or a hybrid
- * over the switching model's modes.
+/** A cell's distribution by default under \a Model over the rest of \a Grid's state: a %Gaussian, or a hybrid
+ * over the switching model's modes. Nothing where \a Grid is no grid, as when a deduction guide is tried on a process
+ * model, which so fails to match.
  */
 template <typename Grid, typename Model, bool = isSwitchingPointModel<Model>>
 struct CellComponentOf
+{};
+
+/** Any other model's cells each hold a %Gaussian. */
+template <typename Grid, typename Model>
+    requires requires { typename Grid::RestSpace; }
+struct CellComponentOf<Grid, Model, false>
 {
     using type = Gaussian<typename Grid::RestSpace, typename Grid::Scalar>;  ///< the component
 };
 
 /** A switching model's cells each hold a hybrid of Gaussians, from the grid's allocator. */
 template <typename Grid, typename Model>
+    requires requires { typename Grid::RestSpace; }
 struct CellComponentOf<Grid, Model, true>
 {
     /// the component
@@ -302,7 +311,7 @@ private:
  * cell's probability by \f$ p(z \mid c) = \sum_m P(m \mid c) \, p(z \mid m, c) \f$, so noise by
  * mode axis (ModeNoise) updates each mode with the component its value names, as in an ImmFilter.
  * The covariance form is then PerPointCovariance. state().modes() sums the cells' modes.
- * No publication found states this form: it composes the IMM filter, given a cell's center, with
+ * No publication found states this filter: it composes the IMM filter, given a cell's center, with
  * the Rao-Blackwellized point-mass filter, and is one of two exceptions to
  * [published-algorithms-only].
  *
@@ -314,6 +323,15 @@ private:
  * equations (17) and (18). A model of the rest alone is the published filter's propagation for a block that does
  * not move, without its sum over cells [rb-point-mass]. The cell covariance about each center has no source and
  * is the other exception to [published-algorithms-only].
+ *
+ * The cells' Gaussians may be held in the square-root or U-D form (decisions.md [gaussian-forms]), as the state given
+ * holds them: <tt>GridGaussianParams{grid, SqrtGaussianParams{...}}</tt>. Each cell is then propagated and updated as a
+ * SqrtKalmanFilter or a UdKalmanFilter is, with no covariance formed, one innovation covariance and gain serving every
+ * cell under SharedCovariance as above, and where the model moves the block the Gaussians are conditioned and merged in
+ * their factors. propagate() then returns a \c std::expected, since a sigma-point method with a negative center weight
+ * may leave no factors. The model's function is called for each cell on its own, or for its sigma points together,
+ * rather than for a batch of cells (decisions.md [batched-functions]). The information forms are refused: a cell with
+ * no information has no likelihood to weight it by.
  *
  * A cell starts as probable as any other, and GridGaussianParams::setWeights() gives a prior that is not uniform before
  * the filter takes the state.
@@ -352,6 +370,8 @@ private:
  *                      and ModelsMethod with fixed-step models
  * \tparam Upkeep_      the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
  *                      one, such as pruning
+ * \tparam Component_   a cell's distribution over the rest, the state's: a Gaussian, a SqrtGaussian, or a UdGaussian,
+ *                      or a Hybrid of one of them under a SwitchingModel; a Gaussian or a Hybrid of it by default
  *
  * \sa GridGaussianParams, PointGrid, update(prior, measurement, given), \ref Filters
  */
@@ -360,11 +380,21 @@ template <
     typename Model_,
     typename Covariance_ = internal::GridCovarianceFor<Grid_, Model_>,
     typename Method_ = DefaultMethodFor<Model_>,
-    typename Upkeep_ = upkeep::None>
+    typename Upkeep_ = upkeep::None,
+    typename Component_ = typename internal::CellComponentOf<Grid_, Model_>::type>
 class RbPointMassFilter
-    : public internal::HeldUpkeep<RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_>, Upkeep_>
+    : public internal::HeldUpkeep<RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_, Component_>, Upkeep_>
 {
     using UpkeepBase = internal::HeldUpkeep<RbPointMassFilter, Upkeep_>;  ///< what holds the upkeep
+
+    /** The %Gaussian a cell holds, itself or each mode's, and the whole state's in the same form. */
+    using CellGaussian = typename internal::GaussianIn<Params<Component_>>::type;
+    using WholeGaussian = internal::FormOver<CellGaussian, typename Grid_::SpaceType>;  ///< the whole state's
+    using RbForm = internal::RbForm<WholeGaussian>;                                     ///< the form's steps
+    using PropagationResult = typename RbForm::Result;  ///< nothing, or a \c std::expected for factors
+
+    /** Whether the cells' Gaussians hold factors of their covariances. */
+    static constexpr bool Factors = internal::RootPointGaussian<CellGaussian>;
 
     static constexpr bool Shared = std::is_same_v<Covariance_, SharedCovariance>;  ///< one covariance for all cells
 
@@ -389,6 +419,16 @@ class RbPointMassFilter
     );
 
     static_assert(
+        Switching != internal::PointGaussian<Params<Component_>>,
+        "a switching model takes a state whose cells each hold a hybrid over its modes, and any other model one whose "
+        "cells each hold a Gaussian"
+    );
+    static_assert(
+        !WholeState || !internal::RootPointGaussian<Params<Component_>>,
+        "a grid over the whole state leaves nothing Gaussian, so there is no form to hold it in: use a PointMassFilter"
+    );
+
+    static_assert(
         internal::propagatesBy<Model_, Method_>,
         "a filter with a fixed-step model propagates by the model's method"
     );
@@ -402,7 +442,7 @@ public:
     using ModelType = Model_;                     ///< the process model
     using MethodType = Method_;                   ///< the propagation method
     /** The state the filter owns: a %Gaussian per cell, or a hybrid under a switching model. */
-    using StateType = GridGaussianParams<Grid_, Covariance_, typename internal::CellComponentOf<Grid_, Model_>::type>;
+    using StateType = GridGaussianParams<Grid_, Covariance_, Component_>;
     using ConditionalType = typename StateType::ConditionalType;  ///< a cell's distribution over the rest
     using allocator_type = typename StateType::allocator_type;    ///< the state's allocator
 
@@ -653,13 +693,18 @@ public:
     /** Moves each live cell's %Gaussian forward by \a dt, any TimeStep (see \ref Time), through the
      * process model, with \a inputs passed as in Emrys::propagate(). The points and their
      * probabilities don't change, as the model leaves the block as it is.
+     *
+     * \returns nothing for Gaussians that hold their covariance; for those that hold its factors, in the square-root or
+     *          U-D form, a \c std::expected with NumericError::NotPositiveDefinite where a negative center weight
+     * leaves a propagated covariance indefinite, with the state unchanged, or with a hybrid per cell, with the modes
+     *          that failed as ImmRecursion::propagate() leaves them (decisions.md [fallible-steps])
      */
     template <typename... Inputs>
         requires(!isFixedStep<Model_> && !MovesBlock)
-    void
+    [[nodiscard]] auto
     propagate(TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
-        propagate(execution::sequential, dt, inputs...);
+        return propagate(execution::sequential, dt, inputs...);
     }
 
     /** propagate(dt, inputs...) under \a policy, a for-each over the live cells, so the result is
@@ -669,15 +714,15 @@ public:
      */
     template <ExecutionPolicy P, typename... Inputs>
         requires(!isFixedStep<Model_> && !MovesBlock)
-    void
+    [[nodiscard]] auto
     propagate([[maybe_unused]] P && policy, TimeStep<Scalar> auto const & dt, [[maybe_unused]] Inputs const &... inputs)
     {
         [[maybe_unused]] Scalar const step = internal::toScalarTime<Scalar>(dt);
         if constexpr (Switching)
         {
             auto const chainOverStep = m_steps.model().transition(step);
-            moveHybrids(std::forward<P>(policy), [&](auto & hybrid, auto & scratch) {
-                m_steps.propagateWith(scratch, hybrid, chainOverStep, step, inputs...);
+            return moveHybrids(std::forward<P>(policy), [&](auto & hybrid, auto & scratch) {
+                return m_steps.propagateWith(scratch, hybrid, chainOverStep, step, inputs...);
             });
         }
         else if constexpr (StagesPropagation<Inputs...>)
@@ -686,10 +731,17 @@ public:
         }
         else if constexpr (!std::is_same_v<Model_, NoProcessModel>)
         {
-            moveCells(
+            return moveCells(
                 std::forward<P>(policy),
-                [&](auto const & cell) {
-                    return Emrys::propagate(m_steps.method(), cell, m_steps.model(), step, inputs...);
+                [&](auto & cell) {
+                    if constexpr (Factors)
+                    {
+                        return internal::propagateInPlace(m_steps.method(), cell, m_steps.model(), step, inputs...);
+                    }
+                    else
+                    {
+                        cell = Emrys::propagate(m_steps.method(), cell, m_steps.model(), step, inputs...);
+                    }
                 },
                 [&](auto & means) {
                     moveMeans(policy, means, m_steps.model(), step, inputs...);
@@ -706,31 +758,32 @@ public:
     }
 
     /** Moves each live cell's %Gaussian forward by the fixed-step model's step, with \a inputs
-     * passed as in Emrys::propagate(). The points and their probabilities don't change.
+     * passed as in Emrys::propagate(), and returns what propagate(dt, inputs...) does. The points and their
+     * probabilities don't change.
      */
     template <typename... Inputs>
         requires(
             isFixedStep<Model_> && !MovesBlock
             && !internal::leadsWithPolicy<Inputs...> && !internal::leadsWithSteps<Inputs...>
         )
-    void
+    [[nodiscard]] auto
     propagate(Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
-        propagate(execution::sequential, inputs...);
+        return propagate(execution::sequential, inputs...);
     }
 
     /** propagate(inputs...) under \a policy, as propagate(policy, dt, inputs...) runs. */
     template <ExecutionPolicy P, typename... Inputs>
         requires(isFixedStep<Model_> && !MovesBlock && !internal::leadsWithSteps<Inputs...>)
-    void
+    [[nodiscard]] auto
     propagate(P && policy, Inputs const &... inputs)
     {
         internal::rejectTimeStep<Inputs...>();
         if constexpr (Switching)
         {
-            moveHybrids(std::forward<P>(policy), [&](auto & hybrid, auto & scratch) {
-                m_steps.propagateWith(scratch, hybrid, inputs...);
+            return moveHybrids(std::forward<P>(policy), [&](auto & hybrid, auto & scratch) {
+                return m_steps.propagateWith(scratch, hybrid, inputs...);
             });
         }
         else if constexpr (StagesPropagation<Inputs...>)
@@ -739,10 +792,17 @@ public:
         }
         else
         {
-            moveCells(
+            return moveCells(
                 std::forward<P>(policy),
-                [&](auto const & cell) {
-                    return Emrys::propagate(cell, m_steps.model(), inputs...);
+                [&](auto & cell) {
+                    if constexpr (Factors)
+                    {
+                        return internal::propagateInPlace(cell, m_steps.model(), inputs...);
+                    }
+                    else
+                    {
+                        cell = Emrys::propagate(cell, m_steps.model(), inputs...);
+                    }
                 },
                 [&](auto & means) {
                     moveMeans(policy, means, m_steps.model().model(), m_steps.model().timeStep(), inputs...);
@@ -753,13 +813,15 @@ public:
 
     /** Moves each live cell's %Gaussian forward by \a steps of the fixed-step model, as that many
      * calls of propagate(inputs...) do, with \a inputs at every step.
+     *
+     * \returns what propagate(inputs...) does: for factors, the first failed step's error, the steps after it not taken
      */
     template <typename... Inputs>
         requires(isFixedStep<Model_> && !MovesBlock)
-    void
+    [[nodiscard]] auto
     propagate(Steps steps, Inputs const &... inputs)
     {
-        propagate(execution::sequential, steps, inputs...);
+        return propagate(execution::sequential, steps, inputs...);
     }
 
     /** propagate(steps, inputs...) under \a policy, as that many calls of propagate(policy, inputs...)
@@ -767,14 +829,25 @@ public:
      */
     template <ExecutionPolicy P, typename... Inputs>
         requires(isFixedStep<Model_> && !MovesBlock)
-    void
-    propagate(P && policy, Steps steps, Inputs const &... inputs)
+    [[nodiscard]] auto
+    propagate(P && policy, Steps steps, Inputs const &... inputs) -> PropagationResult
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
         for (Eigen::Index i = 0; i < steps.count; ++i)
         {
-            propagate(policy, inputs...);
+            if constexpr (Factors)
+            {
+                if (auto const moved = propagate(policy, inputs...); !moved)
+                {
+                    return moved;
+                }
+            }
+            else
+            {
+                propagate(policy, inputs...);
+            }
         }
+        return PropagationResult();
     }
 
     /** The result of update(): the cells and per-cell arrays from the filter's allocator. */
@@ -1122,12 +1195,15 @@ private:
 
     /** Moves each live cell's hybrid where it is by \a moveCell(hybrid, scratch), the cells a for-each under
      * \a policy in batches, each with the scratch its steps write (internal::forEachHybridBatch()).
+     *
+     * \returns nothing, or for factors the error of a cell whose move failed, the first's under Sequential
      */
     template <typename P, typename MoveCell>
-    void
+    PropagationResult
     moveHybrids(P && policy, MoveCell const & moveCell)
     {
         m_state.m_stamp.touchValues();
+        auto failure = internal::FirstError{};
         internal::forEachHybridBatch(
             std::forward<P>(policy),
             m_state.size(),
@@ -1135,10 +1211,24 @@ private:
             [&](Eigen::Index begin, Eigen::Index length, auto & scratch) {
                 for (Eigen::Index i = begin; i < begin + length; ++i)
                 {
-                    moveCell(m_state.m_conditionals.conditional(i), scratch);
+                    if constexpr (Factors)
+                    {
+                        if (auto const moved = moveCell(m_state.m_conditionals.conditional(i), scratch); !moved)
+                        {
+                            failure.set(moved.error());
+                        }
+                    }
+                    else
+                    {
+                        moveCell(m_state.m_conditionals.conditional(i), scratch);
+                    }
                 }
             }
         );
+        if constexpr (Factors)
+        {
+            return failure.result();
+        }
     }
 
     /** Updates each live cell's hybrid where it is by \a updateCell(cell, sampled, scratch, cellResult), with
@@ -1179,6 +1269,7 @@ private:
         return finish<false>(std::forward<P>(policy), result);
     }
 
+    using WholeForm = internal::PointForm<WholeGaussian>;            ///< how the whole state is conditioned
     using SampledVector = typename Grid_::SampledVector;             ///< a value of the sampled block
     using RestMoments = Moments<typename Grid_::RestSpace, Scalar>;  ///< a mean and covariance of the rest
     /** A gain from the sampled block's differences to the rest's. */
@@ -1189,15 +1280,39 @@ private:
         RestMoments::MaxDifferenceDimensionAtCompileTime,
         Moments<typename Grid_::SampledSpace, Scalar>::MaxDifferenceDimensionAtCompileTime>;
 
+    /** \returns how the rest depends on the block that \a split samples under the whole state's propagation
+     * \a propagated; nothing where there is no rest
+     */
+    template <typename Propagated>
+    [[nodiscard]] static auto
+    conditioningOf(
+        [[maybe_unused]] internal::BlockSplit<SpaceType, typename Grid_::PathType> const & split,
+        [[maybe_unused]] Propagated const & propagated
+    )
+    {
+        if constexpr (WholeState)
+        {
+            return internal::NoReference{};
+        }
+        else
+        {
+            return internal::conditionPropagated(split, propagated);
+        }
+    }
+
     /** A live cell's propagation over the whole state, as the cells it reaches read it: where it puts the block, and
      * the rest given the block there.
      */
     struct CellMove
     {
-        Scalar logWeight = 0;                                        ///< the cell's log-probability
-        GaussianParams<typename Grid_::SampledSpace, Scalar> block;  ///< the block propagated, factorized
-        RestMoments rest{};  ///< the rest's propagated mean, and its covariance given the block
-        BlockGain gain{};    ///< how the block's offset from its mean moves the rest's mean
+        /// the density of the block, from its covariance or a factor of it
+        using Block = typename RbForm::template BlockDensity<internal::BlockSplit<SpaceType, typename Grid_::PathType>>;
+
+        Scalar logWeight = 0;                           ///< the cell's log-probability
+        Block block{};                                  ///< the block propagated
+        typename RestMoments::VectorType restMean{};    ///< the rest's propagated mean
+        internal::SpreadOf<CellGaussian> restSpread{};  ///< the rest's covariance given the block, as the form holds it
+        BlockGain gain{};                               ///< how the block's offset from its mean moves the rest's mean
 
         /** \returns the log of the cell's probability times the density at \a center of the block propagated from it;
          * \f$ -\infty \f$ farther from its mean than where the density has fallen by the scalar's rounding, so that a
@@ -1207,17 +1322,16 @@ private:
         logArrivalAt(SampledVector const & center) const
         {
             Scalar const reach = Scalar(-2) * Eigen::numext::log(Eigen::NumTraits<Scalar>::epsilon());
-            Scalar const distance = internal::FactorizedGaussian::squaredMahalanobisDistance(block, center);
+            Scalar const distance = block.squaredDistance(center);
             // A NaN distance is not beyond the reach, so it goes on to the total, which reports it.
-            return distance > reach
-                     ? -Eigen::NumTraits<Scalar>::infinity()
-                     : Scalar(logWeight + internal::FactorizedGaussian::logPeak(block) - Scalar(0.5) * distance);
+            return distance > reach ? -Eigen::NumTraits<Scalar>::infinity()
+                                    : Scalar(logWeight + block.logPeak() - Scalar(0.5) * distance);
         }
     };
 
     /** \returns the CellMove of the live cell at position \a i through \a propagate, the whole state's step, with the
-     * process noise \a noise and the uncertain inputs \a inputs, or NotPositiveDefinite if the block's covariance is
-     * not positive definite
+     * process noise \a noise, as the form adds it, and the uncertain inputs \a inputs, or NotPositiveDefinite if the
+     * block's covariance is not positive definite
      */
     template <typename Split, typename Noise, typename Propagate, typename... Inputs>
     [[nodiscard]] std::expected<CellMove, NumericError>
@@ -1231,10 +1345,11 @@ private:
     {
         using WholeMoments = Moments<SpaceType, Scalar>;
         constexpr int BlockValues = valueDimensionAtCompileTime<typename Grid_::SampledSpace>;
-        constexpr int BlockDifferences = valueDimensionAtCompileTime<DifferenceSpace<typename Grid_::SampledSpace>>;
         auto const & space = m_state.grid().space();
         SampledVector const sampled = m_state.center(i);
-        auto const whole = [&]() -> GaussianParams<SpaceType, Scalar> {
+        // The factors are made in the order their conditioning reads, so that they are factored once.
+        [[maybe_unused]] auto const order = WholeForm::orderOf(split);
+        auto const outcome = [&]() -> typename RbForm::template OutcomeIn<std::remove_cvref_t<decltype(order)>> {
             if constexpr (WholeState)
             {
                 static_assert(
@@ -1245,47 +1360,50 @@ private:
                 typename WholeMoments::VectorType mean =
                     propagate(split.assemble(m_state.conditional(i).mean(), sampled));
                 normalizeValues(space, mean);
-                return {space, std::move(mean), internal::denseCovariance<typename WholeMoments::MatrixType>(noise)};
+                return {
+                    space,
+                    std::move(mean),
+                    internal::denseCovariance<typename WholeMoments::MatrixType>(noise.covariance)
+                };
             }
             else
             {
                 auto const step = internal::PointGivenStep<Propagate, Split, SampledVector>{propagate, split, sampled};
-                auto propagated = internal::transformBy(
+                return RbForm::step(
                     m_steps.method(),
                     step,
                     space,
                     m_state.m_conditionals.conditional(i),
+                    noise,
+                    order,
                     inputs...
                 );
-                propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
-                return propagated;
             }
         }();
-        auto const & cov = whole.covarianceLower();
+        if (!internal::holdsValue(outcome))
+        {
+            return std::unexpected{internal::errorOf(outcome)};
+        }
+        auto const & whole = internal::heldValue(outcome);
         BlockRows const rows = split.sampledRows();
-        BlockRows const differenceRows = split.sampledDifferenceRows();
+        auto conditioning = conditioningOf(split, whole);
+        auto block = RbForm::blockDensity(
+            split,
+            whole,
+            conditioning,
+            internal::middleRowsOf<BlockValues>(whole.mean(), rows.start, rows.size)
+        );
+        if (!block)
+        {
+            return std::unexpected{block.error()};
+        }
         auto move = CellMove{};
         move.logWeight = m_state.logWeight(i);
-        move.block = GaussianParams<typename Grid_::SampledSpace, Scalar>{
-            split.sampledSpace(),
-            SampledVector{internal::middleRowsOf<BlockValues>(whole.mean(), rows.start, rows.size)},
-            typename Grid_::SampledMatrix{internal::blockOf<BlockDifferences, BlockDifferences>(
-                cov,
-                differenceRows.start,
-                differenceRows.start,
-                differenceRows.size,
-                differenceRows.size
-            )}
-        };
-        if (auto const factorized = move.block.factorize(); !factorized)
-        {
-            return std::unexpected{factorized.error()};
-        }
+        move.block = *std::move(block);
         if constexpr (!WholeState)
         {
-            auto conditioning = internal::sampledConditioning(split, cov);
-            move.rest.mean() = whole.mean()(split.restIndices());
-            move.rest.covarianceLower() = std::move(conditioning.cov);
+            move.restMean = whole.mean()(split.restIndices());
+            move.restSpread = std::move(conditioning.spread);
             move.gain = std::move(conditioning.gain);
         }
         return move;
@@ -1303,13 +1421,14 @@ private:
         auto const & grid = m_state.grid();
         auto const split = internal::BlockSplit<SpaceType, typename Grid_::PathType>{grid.space()};
         auto const propagate = internal::wholeStep(resolved, step);
+        auto const formNoise = internal::wholeNoise<WholeGaussian>(noise);
         Eigen::Index const sources = m_state.size();
         m_moves.resize(std::size_t(sources));
         auto failure = internal::FirstError{};
         internal::forEachIndex(policy, sources, [&](Eigen::Index i) {
             auto move = std::apply(
                 [&](auto const &... uncertain) {
-                    return moveOf(i, split, noise, propagate, internal::inputOf(uncertain)...);
+                    return moveOf(i, split, formNoise, propagate, internal::inputOf(uncertain)...);
                 },
                 resolved.inputs()
             );
@@ -1350,32 +1469,29 @@ private:
             // by their moments, equations (25) and (26).
             internal::forEachIndex(policy, m_state.size(), [&](Eigen::Index i) {
                 SampledVector const center = m_state.center(i);
-                m_state.m_conditionals.conditional(i) = ConditionalType{
+                m_state.m_conditionals.conditional(i) = internal::PointForm<ConditionalType>::merge(
                     split.restSpace(),
-                    internal::mixtureMomentsIn<RestMoments>(
-                        split.restSpace(),
-                        sources,
-                        [&](Eigen::Index k) {
-                            CellMove const & move = m_moves[std::size_t(k)];
-                            typename RestMoments::VectorType mean = Emrys::plus(
-                                split.restSpace(),
-                                move.rest.mean(),
-                                internal::multiply(
-                                    move.gain,
-                                    Emrys::minus(split.sampledSpace(), center, move.block.mean()).eval()
-                                )
-                            );
-                            return mean;
-                        },
-                        [&](Eigen::Index k) -> auto const & {
-                            return m_moves[std::size_t(k)].rest.covarianceLower();
-                        },
-                        [&](Eigen::Index k) {
-                            return m_moves[std::size_t(k)].logArrivalAt(center);
-                        },
-                        arrived[std::size_t(m_state.cell(i))]
-                    )
-                };
+                    sources,
+                    [&](Eigen::Index k) {
+                        CellMove const & move = m_moves[std::size_t(k)];
+                        typename RestMoments::VectorType mean = Emrys::plus(
+                            split.restSpace(),
+                            move.restMean,
+                            internal::multiply(
+                                move.gain,
+                                Emrys::minus(split.sampledSpace(), center, move.block.mean()).eval()
+                            )
+                        );
+                        return mean;
+                    },
+                    [&](Eigen::Index k) -> auto const & {
+                        return m_moves[std::size_t(k)].restSpread;
+                    },
+                    [&](Eigen::Index k) {
+                        return m_moves[std::size_t(k)].logArrivalAt(center);
+                    },
+                    arrived[std::size_t(m_state.cell(i))]
+                );
             });
         }
         return {};
@@ -1383,11 +1499,12 @@ private:
 
     /** Whether propagate() moves the cells' Gaussians, each its own, with \a Inputs by one call of
      * the model's batched function per batch of cells (internal::stagesPropagation, decisions.md
-     * [batched-functions]); a shared covariance moves every mean in one call already (moveMeans()).
+     * [batched-functions]); a shared covariance moves every mean in one call already (moveMeans()), and a cell that
+     * holds factors calls the function itself.
      */
     template <typename... Inputs>
     static constexpr bool StagesPropagation = [] {
-        if constexpr (Shared || Switching || std::is_same_v<Model_, NoProcessModel>)
+        if constexpr (Shared || Switching || Factors || std::is_same_v<Model_, NoProcessModel>)
         {
             return false;
         }
@@ -1456,30 +1573,64 @@ private:
         }
     }
 
-    /** Moves each live cell's %Gaussian by \a propagateCell, or under SharedCovariance, the most
-     * probable cell's by \a propagateCell for the shared covariance and every mean by
+    /** Moves each live cell's %Gaussian by \a moveCell, which moves one where it is, or under SharedCovariance, the
+     * most probable cell's by \a moveCell for the shared covariance and every mean by
      * \a propagateMeans: the body of every form of propagate(), the cells a for-each under \a policy.
+     *
+     * \returns nothing, or for factors, with the state unchanged, the error of a cell whose move failed, the first's
+     *          under Sequential
      */
-    template <typename P, typename PropagateCell, typename PropagateMeans>
-    void
-    moveCells(P && policy, PropagateCell const & propagateCell, PropagateMeans const & propagateMeans)
+    template <typename P, typename MoveCell, typename PropagateMeans>
+    PropagationResult
+    moveCells(P && policy, MoveCell const & moveCell, [[maybe_unused]] PropagateMeans const & propagateMeans)
     {
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
         static_assert(!Switching);
         if constexpr (Shared)
         {
-            ConditionalType const propagated = propagateCell(conditionals.conditional(m_state.mostProbable()));
+            ConditionalType propagated = conditionals.conditional(m_state.mostProbable());
+            if constexpr (Factors)
+            {
+                if (auto const moved = moveCell(propagated); !moved)
+                {
+                    return std::unexpected{moved.error()};
+                }
+            }
+            else
+            {
+                moveCell(propagated);
+            }
             auto means = conditionals.means();
             propagateMeans(means);
             normalizeValues(m_state.grid().restSpace(), means);
-            conditionals.sharedCovariance() = propagated.covarianceLower();
+            conditionals.sharedSpread() = internal::PointForm<ConditionalType>::spreadOf(propagated);
+            return PropagationResult();
+        }
+        else if constexpr (Factors)
+        {
+            // The moved cells are built in the scratch, so that a cell that fails leaves the state as it was.
+            m_posterior.resizeLike(conditionals);
+            auto failure = internal::FirstError{};
+            internal::forEachIndex(std::forward<P>(policy), conditionals.size(), [&](Eigen::Index i) {
+                auto & cell = m_posterior.conditional(i);
+                cell = conditionals.conditional(i);
+                if (auto const moved = moveCell(cell); !moved)
+                {
+                    failure.set(moved.error());
+                }
+            });
+            if (auto const moved = failure.result(); !moved)
+            {
+                return moved;
+            }
+            conditionals.swap(m_posterior);
+            return {};
         }
         else
         {
             internal::forEachIndex(std::forward<P>(policy), conditionals.size(), [&](Eigen::Index i) {
-                auto & cell = conditionals.conditional(i);
-                cell = propagateCell(cell);
+                moveCell(conditionals.conditional(i));
             });
         }
     }
@@ -1581,7 +1732,7 @@ private:
      */
     using StepsType = std::conditional_t<
         Switching,
-        ImmRecursion<Gaussian<typename Grid_::RestSpace, Scalar>, Model_, Method_, allocator_type>,
+        ImmRecursion<Density<CellGaussian>, Model_, Method_, allocator_type>,
         internal::PointSteps<Model_, Method_>>;
 
     StepsType m_steps;  ///< the model and the method, and the IMM's scratch
@@ -1613,8 +1764,8 @@ concept GridUpkeepArgument =
 
 /// \cond DEDUCTION_GUIDES
 // The method argument's type depends on the model, so it is deduced here; the parameters are in the class's order, and
-// the state's component follows from the model, so it is not carried over. An upkeep, given last, is told from a
-// method by its type.
+// the state's component is carried over, whose form names what a fixed-step model caches. An upkeep, given last, is
+// told from a method by its type.
 template <
     typename Grid_,
     typename Model_,
@@ -1624,9 +1775,15 @@ template <
     requires(!internal::UpkeepArgument<Method_>)
 RbPointMassFilter(Model_, GridGaussianParams<Grid_, Covariance_, Component_>, Method_ = {}) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
+    internal::BoundStep<
+        Model_,
+        internal::GridStepSpace<Grid_, Model_>,
+        typename Grid_::Scalar,
+        internal::pointStepCaches<Component_>()>,
     Covariance_,
-    Method_>;
+    Method_,
+    upkeep::None,
+    Component_>;
 
 template <
     typename Grid_,
@@ -1638,27 +1795,43 @@ template <
     requires(internal::isModeChain<Chain> && !internal::UpkeepArgument<Method_>)
 RbPointMassFilter(Chain, Motion, GridGaussianParams<Grid_, Covariance_, Component_>, Method_ = {}) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Grid_::RestSpace,
+        typename Grid_::Scalar,
+        internal::pointStepCaches<Component_>()>,
     Covariance_,
-    Method_>;
+    Method_,
+    upkeep::None,
+    Component_>;
 
 template <typename Grid_, typename Model_, typename Covariance_, typename Upkeep_, typename Component_>
     requires(internal::UpkeepArgument<Upkeep_>)
 RbPointMassFilter(Model_, GridGaussianParams<Grid_, Covariance_, Component_>, Upkeep_) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
+    internal::BoundStep<
+        Model_,
+        internal::GridStepSpace<Grid_, Model_>,
+        typename Grid_::Scalar,
+        internal::pointStepCaches<Component_>()>,
     Covariance_,
     DefaultMethodFor<Model_>,
-    Upkeep_>;
+    Upkeep_,
+    Component_>;
 
 template <typename Grid_, typename Chain, typename Motion, typename Covariance_, typename Upkeep_, typename Component_>
     requires(internal::isModeChain<Chain> && internal::UpkeepArgument<Upkeep_>)
 RbPointMassFilter(Chain, Motion, GridGaussianParams<Grid_, Covariance_, Component_>, Upkeep_) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
+    internal::BoundStep<
+        internal::SwitchingModelOf<Chain, Motion>,
+        typename Grid_::RestSpace,
+        typename Grid_::Scalar,
+        internal::pointStepCaches<Component_>()>,
     Covariance_,
     DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
-    Upkeep_>;
+    Upkeep_,
+    Component_>;
 
 template <
     typename Grid_,
@@ -1670,10 +1843,15 @@ template <
     requires(internal::UpkeepArgument<Upkeep_>)
 RbPointMassFilter(Model_, GridGaussianParams<Grid_, Covariance_, Component_>, Method_, Upkeep_) -> RbPointMassFilter<
     Grid_,
-    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
+    internal::BoundStep<
+        Model_,
+        internal::GridStepSpace<Grid_, Model_>,
+        typename Grid_::Scalar,
+        internal::pointStepCaches<Component_>()>,
     Covariance_,
     Method_,
-    Upkeep_>;
+    Upkeep_,
+    Component_>;
 
 template <
     typename Grid_,
@@ -1687,11 +1865,15 @@ template <
 RbPointMassFilter(Chain, Motion, GridGaussianParams<Grid_, Covariance_, Component_>, Method_, Upkeep_)
     -> RbPointMassFilter<
         Grid_,
-        internal::
-            BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
+        internal::BoundStep<
+            internal::SwitchingModelOf<Chain, Motion>,
+            typename Grid_::RestSpace,
+            typename Grid_::Scalar,
+            internal::pointStepCaches<Component_>()>,
         Covariance_,
         Method_,
-        Upkeep_>;
+        Upkeep_,
+        Component_>;
 
 // A grid alone, over the whole state.
 template <typename Grid_, typename Covariance_ = SharedCovariance>
@@ -1938,11 +2120,17 @@ namespace internal
 {
 
 /** Describes \a filter: its name, and its state nested under it. */
-template <typename Grid_, typename Model_, typename Covariance_, typename Method_, typename Upkeep_>
+template <
+    typename Grid_,
+    typename Model_,
+    typename Covariance_,
+    typename Method_,
+    typename Upkeep_,
+    typename Component_>
 void
 describe(
     std::ostream & stream,
-    RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_> const & filter,
+    RbPointMassFilter<Grid_, Model_, Covariance_, Method_, Upkeep_, Component_> const & filter,
     Indent indent
 )
 {

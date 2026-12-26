@@ -100,6 +100,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Distributions/gaussian_subspace.cpp
     Distributions/mixture_subspace.cpp
     Distributions/particle_subspace.cpp
+    Distributions/point_forms.cpp
     Distributions/rb_marginals.cpp
     Distributions/fitting.cpp
     Distributions/gaussian_space.cpp
@@ -178,6 +179,16 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/rb_hybrid_updates.cpp
     Filters/rb_propagation.cpp
     Filters/rb_axes.cpp
+    Filters/rb_forms_grid.cpp
+    Filters/rb_forms_hybrid.cpp
+    Filters/rb_forms_inputs.cpp
+    Filters/rb_forms_order.cpp
+    Filters/rb_forms_order_points.cpp
+    Filters/rb_forms_order_second.cpp
+    Filters/rb_forms_order_ud_points.cpp
+    Filters/rb_forms_particles.cpp
+    Filters/rb_forms_static.cpp
+    Filters/rb_forms_steps.cpp
     Filters/rb_particle_filter.cpp
     Filters/rb_particle_hybrid.cpp
     Filters/rb_particle_steps.cpp

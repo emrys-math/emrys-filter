@@ -824,6 +824,59 @@ public:
     }
 };
 
+/** \returns the moment-matched %Gaussian in \a space of \a count U-D forms, as the U-D form \a Form: of the means
+ * \a meanAt(i), the factors \a udAt(i), and the log-weights \a logWeightAt(i), whose log-sum is \a logTotal. The mean
+ * is the tangent-space mean the covariance form's collapse takes, and the factors are modifiedWeightedGramSchmidt()'s
+ * of the columns \f$ U_i \f$ and \f$ d_i = \mu_i \boxminus \mu \f$ with the weights \f$ \hat w_i D_i \f$ and \f$ \hat
+ * w_i \f$, folded in one at a time beside the factors so far, so that no covariance is formed, no square root taken,
+ * and nothing sized by the count allocated. Those of zero weight are left out.
+ */
+template <typename Form, typename MeanAt, typename UdAt, typename LogWeightAt>
+[[nodiscard]] Form
+mergedUdFactors(
+    typename Form::SpaceType const & space,
+    Eigen::Index count,
+    MeanAt const & meanAt,
+    UdAt const & udAt,
+    LogWeightAt const & logWeightAt,
+    typename Form::Scalar logTotal
+)
+{
+    using Scalar = typename Form::Scalar;
+    typename Form::VectorType mean =
+        pointMomentsIn<typename Form::MomentsType>(space, count, meanAt, logWeightAt, logTotal).mean();
+    constexpr int Rows = Form::DifferenceDimensionAtCompileTime;
+    constexpr int MaxRows = Form::MaxDifferenceDimensionAtCompileTime;
+    constexpr int Cols = Rows == Eigen::Dynamic ? Eigen::Dynamic : 2 * Rows + 1;
+    constexpr int MaxCols = MaxRows == Eigen::Dynamic ? Eigen::Dynamic : 2 * MaxRows + 1;
+    using Stack = internal::MatrixOf<Scalar, Rows, Cols, MaxRows, MaxCols>;
+    using StackWeights = Eigen::Matrix<Scalar, Cols, 1, Eigen::ColMajor, MaxCols, 1>;
+    Eigen::Index const n = differenceDimension(space);
+    auto factors = typename Form::UdType{};
+    factors.unitUpper.setIdentity(n, n);
+    factors.diagonal.setZero(n);
+    auto stack = Stack{n, 2 * n + 1};
+    auto stackWeights = StackWeights{2 * n + 1};
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        Scalar const logWeight = logWeightAt(i);
+        if (logWeight == -Eigen::NumTraits<Scalar>::infinity())
+        {
+            continue;
+        }
+        auto const & ud = udAt(i);
+        Scalar const weight = Eigen::numext::exp(logWeight - logTotal);
+        stack.leftCols(n) = factors.unitUpper;
+        stack.middleCols(n, n) = ud.unitUpper;
+        stack.col(2 * n) = Emrys::minus(space, meanAt(i), mean);
+        stackWeights.head(n) = factors.diagonal;
+        stackWeights.segment(n, n) = weight * ud.diagonal;
+        stackWeights(2 * n) = weight;
+        factors = modifiedWeightedGramSchmidt(stack, stackWeights);
+    }
+    return Form{space, std::move(mean), std::move(factors)};
+}
+
 }  // namespace internal
 
 /** ComponentTraits of a %Gaussian in U-D form (decisions.md [component-first], [gaussian-forms]). */
@@ -873,47 +926,18 @@ struct ComponentTraits<UdGaussianParams<Space_, Scalar_>>
             return Type{componentAt(weights.only)};
         }
         Type const & first = componentAt(0);
-        auto const & space = first.space();
-        typename Type::VectorType mean = pointMomentsIn<typename Type::MomentsType>(
-                                             space,
-                                             count,
-                                             [&](Eigen::Index i) -> decltype(auto) {
-                                                 return componentAt(i).mean();
-                                             },
-                                             logWeightAt,
-                                             weights.logTotal
-        )
-                                             .mean();
-        constexpr int Rows = Type::DifferenceDimensionAtCompileTime;
-        constexpr int MaxRows = Type::MaxDifferenceDimensionAtCompileTime;
-        constexpr int Cols = Rows == Eigen::Dynamic ? Eigen::Dynamic : 2 * Rows + 1;
-        constexpr int MaxCols = MaxRows == Eigen::Dynamic ? Eigen::Dynamic : 2 * MaxRows + 1;
-        using Stack = internal::MatrixOf<Scalar_, Rows, Cols, MaxRows, MaxCols>;
-        using StackWeights = Eigen::Matrix<Scalar_, Cols, 1, Eigen::ColMajor, MaxCols, 1>;
-        Eigen::Index const n = first.differenceDimension();
-        auto factors = typename Type::UdType{};
-        factors.unitUpper.setIdentity(n, n);
-        factors.diagonal.setZero(n);
-        auto stack = Stack{n, 2 * n + 1};
-        auto stackWeights = StackWeights{2 * n + 1};
-        for (Eigen::Index i = 0; i < count; ++i)
-        {
-            Scalar_ const logWeight = logWeightAt(i);
-            if (logWeight == -Eigen::NumTraits<Scalar_>::infinity())
-            {
-                continue;
-            }
-            Type const & component = componentAt(i);
-            Scalar_ const weight = Eigen::numext::exp(logWeight - weights.logTotal);
-            stack.leftCols(n) = factors.unitUpper;
-            stack.middleCols(n, n) = component.unitUpper();
-            stack.col(2 * n) = Emrys::minus(space, component.mean(), mean);
-            stackWeights.head(n) = factors.diagonal;
-            stackWeights.segment(n, n) = weight * component.diagonal();
-            stackWeights(2 * n) = weight;
-            factors = modifiedWeightedGramSchmidt(stack, stackWeights);
-        }
-        return Type{space, std::move(mean), std::move(factors)};
+        return internal::mergedUdFactors<Type>(
+            first.space(),
+            count,
+            [&](Eigen::Index i) -> decltype(auto) {
+                return componentAt(i).mean();
+            },
+            [&](Eigen::Index i) -> decltype(auto) {
+                return componentAt(i).ud();
+            },
+            logWeightAt,
+            weights.logTotal
+        );
     }
 
     /** \returns the mean and covariance of \a gaussian, its covariance from its factors */

@@ -42,6 +42,32 @@ Every step of a filter over a form returns a `std::expected`, the propagation in
 
 `UdKalmanFilter` runs as the square-root form above, from `*Emrys::toUd(prior)` in place of `*Emrys::toSqrt(prior)`: each step returns a `std::expected`, and the state's `unitUpper()` and `diagonal()` are $U$ and the diagonal of $D$, with `mean()` and `covariance()` as in every form. Its update folds a measurement in one scalar at a time, after making the measurement's noise diagonal by its own factors, and neither step subtracts covariances or takes a square root. [choosing.md](choosing.md) compares its rounding with the square-root form's.
 
+## In the Rao-Blackwellized filters
+
+The Gaussian that each particle of an `RbParticleFilter` or each cell of an `RbPointMassFilter` holds may be in the square-root or the U-D form too, for the reasons a Kalman filter's is. The state it is given decides, and the filter's type follows:
+
+<!-- snippet: tests/pages/kalman_forms.cpp rao-blackwellized -->
+```cpp
+// Each particle holds a position and the root of its velocity's
+// covariance, from the root of the whole state's prior.
+auto const rootPrior = Emrys::toSqrt(prior);
+if (!rootPrior) {
+    return;
+}
+auto filter = Emrys::RbParticleFilter{
+    motion,
+    Emrys::drawParticleGaussian<Position>(*rootPrior, count, rng)};
+for (auto const & fix : fixes) {
+    // The propagation returns a std::expected, as a SqrtKalmanFilter's.
+    if (!filter.propagate(dt, rng)
+        || !filter.update(Emrys::observe(gps, fix))) {
+        break;
+    }
+}
+```
+
+A grid takes the form from its cells' Gaussian, `GridGaussianParams{grid, *Emrys::toSqrt(conditional)}`, and particles that are given from theirs, `particleGaussian<Position>(space, particles, *Emrys::toUd(conditional))`. The measurements, the methods, and both covariance forms, `SharedCovariance` and `PerPointCovariance`, are those of the covariance form, and so are the results to within rounding. What differs is the return of `propagate()`, a `std::expected`, and that a model's `batched()` function is called for each particle or cell apart. A reduction policy of your own, a function of the update's branches, needs the covariance form. The information forms are refused at compile time.
+
 ## The information form
 
 An information-form state may start from a prior, as here, or from no information, `InfoGaussianParams<State>{}`, and then takes `methods::linearized()` updates at its reference until the measurements determine it.

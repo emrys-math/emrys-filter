@@ -27,14 +27,17 @@
 #include <EmrysFilter/Distributions/Component.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Hybrid.h>
+#include <EmrysFilter/Distributions/PointForms.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
 #include <EmrysFilter/Filters/KalmanFilter.h>
 #include <EmrysFilter/Filters/Recursion.h>
+#include <EmrysFilter/Models/FormSteps.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/Reduction.h>
 #include <EmrysFilter/Models/SwitchingModel.h>
 #include <EmrysFilter/Models/Transform.h>
+#include <EmrysFilter/Models/UdSteps.h>
 #include <EmrysFilter/Spaces/Discrete.h>
 #include <EmrysFilter/Spaces/Space.h>
 
@@ -197,6 +200,36 @@ struct ImmMeasured<C, M, true>
 {
     /// the update's type
     using type = typename decltype(updateInPlace<true>(std::declval<C &>(), std::declval<M const &>()))::value_type;
+};
+
+/** The type of one mode's update of \a C by \a M given the block named by \a P of a state in \a Space, or the
+ * repetitions \a Selection selects: the MeasurementUpdate of the covariance form's branches.
+ */
+template <typename C, typename M, typename Space, typename P, typename Selection, bool = isOtherGaussianForm<C>>
+struct ImmGivenMeasured
+{
+    /// the update's type
+    using type = typename decltype(updateBranchesWith<true>(
+        std::declval<C const &>(),
+        std::declval<BlockGivenMeasurement<typename C::Scalar, Space, P, M, Selection> const &>(),
+        std::declval<typename Moments<typename GivenSpaceOf<Space, P, Selection>::type, typename C::Scalar>::
+                         VectorType const &>()
+    ))::value_type;
+};
+
+/** The type of one mode's update of the square-root or U-D form \a C by \a M given a block: the FilterUpdate its
+ * updateInPlaceGiven() fills.
+ */
+template <typename C, typename M, typename Space, typename P, typename Selection>
+struct ImmGivenMeasured<C, M, Space, P, Selection, true>
+{
+    /// the update's type
+    using type = typename decltype(updateInPlaceGiven<true>(
+        std::declval<C &>(),
+        std::declval<BlockGivenMeasurement<typename C::Scalar, Space, P, M, Selection> const &>(),
+        std::declval<typename Moments<typename GivenSpaceOf<Space, P, Selection>::type, typename C::Scalar>::
+                         VectorType const &>()
+    ))::value_type;
 };
 
 /** \a Lazy::type, the return type of an update that takes the reduction policy \a Policy, formed
@@ -460,6 +493,10 @@ class ImmRecursion
     /// whether the modes' components are a square-root form, whose steps are FormSteps.h's
     static constexpr bool IsForm = internal::isOtherGaussianForm<Params<Component_>>;
 
+    /// whether an update may be given a block: of a form the points of a Rao-Blackwellized state hold, not an
+    /// information form
+    static constexpr bool TakesGivenBlock = !IsForm || internal::PointGaussian<Params<Component_>>;
+
 public:
 
     using Scalar = typename Params<Component_>::Scalar;                     ///< the scalar type
@@ -525,27 +562,26 @@ public:
     /** The MeasurementUpdate on one mode's %Gaussian of the measurement it is updated by for \a M,
      * with the block named by the path \a P of a state in \a Space given, or the repetitions
      * \a Selection selects of the repeated block it runs through (see update(state, measurement,
-     * givenBlock, policy)).
+     * givenBlock, policy)); or, for a square-root or U-D form, the FilterUpdate of its one branch.
      */
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
-    using GivenMeasuredType = typename decltype(internal::updateBranchesWith<true>(
-        std::declval<ComponentType const &>(),
-        std::declval<internal::BlockGivenMeasurement<Scalar, Space, P, internal::ModeResolved<M>, Selection> const &>(),
-        std::declval<
-            typename Moments<typename internal::GivenSpaceOf<Space, P, Selection>::type, Scalar>::VectorType const &>()
-    ))::value_type;
+    using GivenMeasuredType =
+        typename internal::ImmGivenMeasured<ComponentType, internal::ModeResolved<M>, Space, P, Selection>::type;
 
     /** What update(state, measurement, givenBlock, policy) with \a M fills when given a result, as
      * ResultType has it.
      */
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
     using GivenResultType = HybridFilterUpdate<
-        internal::FilterUpdateWithScratch<
-            SpaceType,
-            typename GivenMeasuredType<M, Space, P, Selection>::MeasurementSpaceType,
-            GivenMeasuredType<M, Space, P, Selection>::BranchCount,
-            Scalar,
-            Allocator_>,
+        std::conditional_t<
+            IsForm,
+            GivenMeasuredType<M, Space, P, Selection>,
+            internal::FilterUpdateWithScratch<
+                SpaceType,
+                typename GivenMeasuredType<M, Space, P, Selection>::MeasurementSpaceType,
+                GivenMeasuredType<M, Space, P, Selection>::BranchCount,
+                Scalar,
+                Allocator_>>,
         Scalar,
         Allocator_>;
 
@@ -887,7 +923,7 @@ public:
         typename Value,
         typename Selection,
         typename Policy = reductions::Collapse>
-        requires(!IsForm)
+        requires(TakesGivenBlock)
     [[nodiscard]] GivenUpdateType<M, Space, P, Selection>
     update(
         StateType & state,
@@ -918,7 +954,7 @@ public:
         typename Policy,
         typename ModeUpdate,
         typename ResultAllocator>
-        requires(!IsForm)
+        requires(TakesGivenBlock)
     [[nodiscard]] std::expected<void, NumericError>
     update(
         StateType & state,
@@ -943,7 +979,7 @@ public:
         typename Policy,
         typename ModeUpdate,
         typename ResultAllocator>
-        requires(!IsForm)
+        requires(TakesGivenBlock)
     [[nodiscard]] std::expected<void, NumericError>
     updateWith(
         Scratch & scratch,
@@ -1012,7 +1048,7 @@ public:
         typename Policy,
         typename ModeUpdate,
         typename ResultAllocator>
-        requires(!IsForm && !internal::dependsOnMode<M>)
+        requires(TakesGivenBlock && !internal::dependsOnMode<M>)
     [[nodiscard]] std::expected<void, NumericError>
     updateGivenWith(
         Scratch & scratch,
@@ -1464,7 +1500,18 @@ private:
                         "among noise components are the covariance form's (decisions.md [gaussian-forms])"
                     );
                     auto updated = state.updateConditional(m, [&](ComponentType & conditional) {
-                        return internal::updateInPlace<true>(conditional, measurement);
+                        if constexpr (internal::GivenMeasurementLike<std::remove_cvref_t<decltype(measurement)>>)
+                        {
+                            return internal::updateInPlaceGiven<true>(
+                                conditional,
+                                measurement.overRest,
+                                measurement.value
+                            );
+                        }
+                        else
+                        {
+                            return internal::updateInPlace<true>(conditional, measurement);
+                        }
                     });
                     if (!updated)
                     {

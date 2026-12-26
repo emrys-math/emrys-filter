@@ -195,7 +195,7 @@ if (!resampling(filter.state())) {
 }
 ```
 
-The state is a `ParticleGaussianParams`: the sampled blocks as particles and a Gaussian of the other blocks for each.
+The state is a `ParticleGaussianParams`: the sampled blocks as particles and a Gaussian of the other blocks for each, in the covariance, square-root, or U-D form ([kalman-forms.md](kalman-forms.md)).
 
 <!-- snippet: tests/pages/particle_filters.cpp rao-blackwellized-read -->
 ```cpp

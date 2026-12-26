@@ -182,6 +182,60 @@ struct ComponentTraits<GaussianParams<Space_, Scalar_>>
     }
 };
 
+namespace internal
+{
+
+/** \returns the moment-matched %Gaussian in \a space of \a count square-root forms, as the square-root form \a Form: of
+ * the means \a meanAt(i), the lower-triangular roots \a rootAt(i), and the log-weights \a logWeightAt(i), whose log-sum
+ * is
+ * \a logTotal. The mean is the tangent-space mean the covariance form's collapse takes, and the root the triangularized
+ * stack of \f$ \sqrt{\hat w_i} S_i \f$ and \f$ \sqrt{\hat w_i} d_i \f$, with \f$ d_i = \mu_i \boxminus \mu \f$, folded
+ * in one at a time beside the root so far, so that no covariance is formed and nothing sized by the count is allocated.
+ * Those of zero weight are left out.
+ */
+template <typename Form, typename MeanAt, typename RootAt, typename LogWeightAt>
+[[nodiscard]] Form
+mergedRoots(
+    typename Form::SpaceType const & space,
+    Eigen::Index count,
+    MeanAt const & meanAt,
+    RootAt const & rootAt,
+    LogWeightAt const & logWeightAt,
+    typename Form::Scalar logTotal
+)
+{
+    using Scalar = typename Form::Scalar;
+    typename Form::VectorType mean =
+        pointMomentsIn<typename Form::MomentsType>(space, count, meanAt, logWeightAt, logTotal).mean();
+    constexpr int Rows = Form::DifferenceDimensionAtCompileTime;
+    constexpr int MaxRows = Form::MaxDifferenceDimensionAtCompileTime;
+    using Stack = internal::MatrixOf<
+        Scalar,
+        Rows,
+        Rows == Eigen::Dynamic ? Eigen::Dynamic : 2 * Rows + 1,
+        MaxRows,
+        MaxRows == Eigen::Dynamic ? Eigen::Dynamic : 2 * MaxRows + 1>;
+    Eigen::Index const n = differenceDimension(space);
+    typename Form::MatrixType factor = Form::MatrixType::Zero(n, n);
+    auto stack = Stack{n, 2 * n + 1};
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        Scalar const logWeight = logWeightAt(i);
+        if (logWeight == -Eigen::NumTraits<Scalar>::infinity())
+        {
+            continue;
+        }
+        Scalar const root = Eigen::numext::exp(Scalar(0.5) * (logWeight - logTotal));
+        stack.leftCols(n) = factor;
+        stack.middleCols(n, n) = root * rootAt(i);
+        stack.col(2 * n) = root * Emrys::minus(space, meanAt(i), mean);
+        factor = internal::lowerTriangularRoot(stack);
+    }
+    return Form{space, std::move(mean), std::move(factor)};
+}
+
+}  // namespace internal
+
 /** ComponentTraits of a %Gaussian in square-root form (decisions.md [component-first], [gaussian-forms]). */
 template <Space Space_, RealScalar Scalar_>
 struct ComponentTraits<SqrtGaussianParams<Space_, Scalar_>>
@@ -231,43 +285,18 @@ struct ComponentTraits<SqrtGaussianParams<Space_, Scalar_>>
             return Type{componentAt(weights.only)};
         }
         Type const & first = componentAt(0);
-        auto const & space = first.space();
-        typename Type::VectorType mean = pointMomentsIn<typename Type::MomentsType>(
-                                             space,
-                                             count,
-                                             [&](Eigen::Index i) -> decltype(auto) {
-                                                 return componentAt(i).mean();
-                                             },
-                                             logWeightAt,
-                                             weights.logTotal
-        )
-                                             .mean();
-        constexpr int Rows = Type::DifferenceDimensionAtCompileTime;
-        constexpr int MaxRows = Type::MaxDifferenceDimensionAtCompileTime;
-        using Stack = internal::MatrixOf<
-            Scalar_,
-            Rows,
-            Rows == Eigen::Dynamic ? Eigen::Dynamic : 2 * Rows + 1,
-            MaxRows,
-            MaxRows == Eigen::Dynamic ? Eigen::Dynamic : 2 * MaxRows + 1>;
-        Eigen::Index const n = first.differenceDimension();
-        typename Type::MatrixType factor = Type::MatrixType::Zero(n, n);
-        auto stack = Stack{n, 2 * n + 1};
-        for (Eigen::Index i = 0; i < count; ++i)
-        {
-            Scalar_ const logWeight = logWeightAt(i);
-            if (logWeight == -Eigen::NumTraits<Scalar_>::infinity())
-            {
-                continue;
-            }
-            Type const & component = componentAt(i);
-            Scalar_ const root = Eigen::numext::exp(Scalar_(0.5) * (logWeight - weights.logTotal));
-            stack.leftCols(n) = factor;
-            stack.middleCols(n, n) = root * component.root();
-            stack.col(2 * n) = root * Emrys::minus(space, component.mean(), mean);
-            factor = internal::lowerTriangularRoot(stack);
-        }
-        return Type{space, std::move(mean), std::move(factor)};
+        return internal::mergedRoots<Type>(
+            first.space(),
+            count,
+            [&](Eigen::Index i) -> decltype(auto) {
+                return componentAt(i).mean();
+            },
+            [&](Eigen::Index i) -> decltype(auto) {
+                return componentAt(i).root();
+            },
+            logWeightAt,
+            weights.logTotal
+        );
     }
 
     /** \returns the mean and covariance of \a gaussian, its covariance from its root */

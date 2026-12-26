@@ -29,14 +29,17 @@
 #include <EmrysFilter/Distributions/Conditionals.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Moments.h>
+#include <EmrysFilter/Distributions/PointForms.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/Statistics.h>
+#include <EmrysFilter/Models/FormSteps.h>
 #include <EmrysFilter/Models/Likelihood.h>
 #include <EmrysFilter/Models/Measurement.h>
 #include <EmrysFilter/Models/ProcessModel.h>
 #include <EmrysFilter/Models/Transform.h>
 #include <EmrysFilter/Models/Reduction.h>
+#include <EmrysFilter/Models/UdSteps.h>
 
 namespace Emrys
 {
@@ -156,68 +159,164 @@ struct PointLikelihoodsAccess
     }
 };
 
-/** Conditions every point's %Gaussian on \a measurement given the point, with one covariance for
- * all of them: one transform at point \a reference gives the innovation covariance and gain,
- * and each point costs an evaluation of the model's function and a mean update.
- *
- * Writes each point's log-likelihood and NIS to \a result and the posterior Gaussians to
- * \a posterior, reusing their storage. The points are a for-each under \a policy.
- *
- * The measurement update of the marginalized particle filter in the case
- * \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)" call model 1, where the linear
- * substate's gain is the same for every particle, so the Kalman update's covariance is computed
- * once (their §IV.B). Each point's mean moves by its own step, so the shared covariance is not
- * reset to the tangent space at each (decisions.md [covariance-reset]): the reset is part of the shared
- * approximation, exact where the conditional space has an identity reset, and
- * PerPointCovariance applies it per point.
- *
- * Under a sigma-point method each point's predicted measurement is the model's function at the point's mean, without
- * the method's correction of the mean for the function's curvature, which PerPointCovariance includes. For a
- * measurement affine in the rest, the case this form is for, the correction is zero.
- *
- * \returns nothing, or the error of innovationCholesky(), with \a posterior unspecified, if the
- *          shared innovation covariance does not factorize after the measurement's repair
- *          (decisions.md [innovation-cholesky])
+/** Calls \a use(i, value) with the value of the measurement \a f, a BlockGivenMeasurement, at each of \a points and
+ * the mean of its %Gaussian in \a conditionals: the points a for-each under \a policy, or, where the function is
+ * batched, in batches of its batchSize() under Sequential, its input and output in \a result's scratch (decisions.md
+ * [batched-functions]).
  */
-template <ExecutionPolicy P, typename Points, typename Store, Measurement M, typename Likelihoods>
+template <ExecutionPolicy P, typename Points, typename Store, typename Given, typename Likelihoods, typename Use>
+void
+forEachPointMeasurement(
+    P && policy,
+    Points const & points,
+    Store const & conditionals,
+    Given const & f,
+    Likelihoods & result,
+    Use const & use
+)
+{
+    using Scalar = typename Store::Scalar;
+    if constexpr (Given::EvaluatesBatches)
+    {
+        auto const & resolved = f.resolved();
+        using R = std::remove_cvref_t<decltype(resolved)>;
+        using InMatrix = typename R::template InMatrix<Scalar>;
+        using OutMatrix = typename R::template OutMatrix<Scalar>;
+        Eigen::Index const count = points.size();
+        Eigen::Index const inRows = valueDimension(resolved.in());
+        Eigen::Index const outRows = valueDimension(resolved.space());
+        Eigen::Index const size = resolved.batchSize();
+        Eigen::Index const columns = batchColumns<P>(count, size);
+        result.batchData.resize(std::size_t((inRows + outRows) * columns));
+        Scalar * const data = result.batchData.data();
+        forEachBatch(
+            std::forward<P>(policy),
+            count,
+            size,
+            [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
+                auto x = Eigen::Map<InMatrix>{data + inRows * slot, inRows, length};
+                auto values = Eigen::Map<OutMatrix>{data + inRows * columns + outRows * slot, outRows, length};
+                f.valuesOfBatch(
+                    x,
+                    values,
+                    [&](Eigen::Index j) {
+                        return conditionals.mean(begin + j);
+                    },
+                    [&](Eigen::Index j) {
+                        return points.center(begin + j);
+                    }
+                );
+                for (Eigen::Index j = 0; j < length; ++j)
+                {
+                    use(begin + j, values.col(j));
+                }
+            }
+        );
+    }
+    else
+    {
+        forEachIndex(std::forward<P>(policy), points.size(), [&](Eigen::Index i) {
+            use(i, f.valueAt(conditionals.mean(i), points.center(i)));
+        });
+    }
+}
+
+/** updateGivenShared() of points whose shared covariance is held as factors, in the square-root or U-D form, with the
+ * measurement resolved as \a f: one linearization at point \a reference and one update of the factors
+ * (sharedFormUpdate()) serve every point, so no covariance is formed.
+ *
+ * \returns nothing, or, with \a posterior unspecified, the GaussianError of the update of the factors
+ */
+template <ExecutionPolicy P, typename Points, typename Store, typename Given, typename Likelihoods>
 [[nodiscard]] std::expected<void, GaussianError>
-updateGivenShared(
+updateFactorsGivenShared(
     P && policy,
     Points const & points,
     Store const & conditionals,
     Eigen::Index reference,
-    M const & measurement,
+    Given const & f,
     Likelihoods & result,
     Store & posterior
 )
 {
     using Scalar = typename Store::Scalar;
-    static_assert(Store::Shared);
-    auto const f = BlockGivenMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
-        points.space(),
-        measurement
-    };
     auto const & resolved = f.resolved();
     using R = std::remove_cvref_t<decltype(resolved)>;
-    static_assert(
-        R::HasMethod,
-        "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
+    auto const prior = conditionals.conditional(reference);
+    auto const considered = consideredRows(resolved, prior.space());
+    // The measurement space, sized, with the update, both computed while the reference point's value lives.
+    auto const outcome = withPoint(points, reference, [&](auto const & sampled) {
+        return withValue(
+            linearizeGivenBlock<Scalar>(givenBlockPrior<typename R::Method>(prior), f, sampled),
+            [&](auto const & linearization) {
+                auto updated = sharedFormUpdate(prior, linearization, considered);
+                using MeasurementSpace = typename std::remove_cvref_t<decltype(linearization)>::MeasurementSpaceType;
+                using Update = typename decltype(updated)::value_type;
+                using Outcome = std::expected<std::pair<MeasurementSpace, Update>, GaussianError>;
+                if (!updated)
+                {
+                    return Outcome{std::unexpected{updated.error()}};
+                }
+                return Outcome{std::in_place, linearization.space, *std::move(updated)};
+            }
+        );
+    });
+    if (!outcome)
+    {
+        return std::unexpected{outcome.error()};
+    }
+    auto const & space = outcome->first;
+    auto const & shared = outcome->second;
+    using Update = std::remove_cvref_t<decltype(shared)>;
+    using InnovationVector = typename Update::InnovationTypes::DifferenceVectorType;
+    Eigen::Index const m = shared.whitener.rows();
+    Scalar const logNormalizer = Scalar(-0.5) * (Scalar(m) * log2Pi<Scalar>() + shared.logDeterminant);
+    auto const & noise = resolved.noise().distribution();
+
+    result.reject(points.size(), m);
+    posterior.resizeLike(conditionals);
+    auto posteriorMeans = posterior.means();
+    forEachPointMeasurement(
+        std::forward<P>(policy),
+        points,
+        conditionals,
+        f,
+        result,
+        [&](Eigen::Index i, auto const & value) {
+            InnovationVector const residual =
+                observedResidual<Scalar>(resolved, space, plusNoiseMean(space, value, noise));
+            InnovationVector const whitened = multiply(shared.whitener, residual);
+            Scalar const nis = whitened.squaredNorm();
+            result.nisData[std::size_t(i)] = nis;
+            result.logLikelihoodData[std::size_t(i)] = logNormalizer - Scalar(0.5) * nis;
+            posteriorMeans.col(i) =
+                Emrys::plus(conditionals.space(), conditionals.mean(i), multiply(shared.gain, whitened));
+        }
     );
-    static_assert(
-        R::HasAdditiveNoise && !R::MixtureNoise && R::InputCount == 0,
-        "a shared covariance needs additive Gaussian noise and no uncertain input; use PerPointCovariance for mixture "
-        "noise or noise through the function"
-    );
-    static_assert(!isIterated<typename R::Method>, "an update given a block does not support Iterated yet");
-    static_assert(
-        !considersInto<typename R::ConsiderType, typename Points::PathType>,
-        "consider() names blocks of the rest, the Gaussian part; the given block is known at each point, and "
-        "there is nothing of it to consider (decisions.md [consider-states])"
-    );
-    EMRYS_FILTER_ASSERT(
-        conditionals.size() == points.size() && conditionals.size() > 0
-        && "give one Gaussian per point, and at least one point"
-    );
+    posterior.sharedSpread() = shared.posterior;
+    return {};
+}
+
+/** updateGivenShared() of points whose shared covariance is held as itself, with the measurement resolved as \a f: one
+ * transform at point \a reference gives the innovation covariance and gain.
+ *
+ * \returns nothing, or, with \a posterior unspecified, the error of innovationCholesky()
+ */
+template <ExecutionPolicy P, typename Points, typename Store, typename Given, typename Likelihoods>
+[[nodiscard]] std::expected<void, GaussianError>
+updateCovarianceGivenShared(
+    P && policy,
+    Points const & points,
+    Store const & conditionals,
+    Eigen::Index reference,
+    Given const & f,
+    Likelihoods & result,
+    Store & posterior
+)
+{
+    using Scalar = typename Store::Scalar;
+    auto const & resolved = f.resolved();
+    using R = std::remove_cvref_t<decltype(resolved)>;
     auto const prior = conditionals.conditional(reference);
     // The reference point's value, its cell's center, given as known (decisions.md [rb-point-mass]).
     auto const predicted = withPoint(points, reference, [&](auto const & sampled) {
@@ -288,59 +387,17 @@ updateGivenShared(
             posteriorMeans.col(i) = Emrys::plus(conditionals.space(), conditionals.mean(i), multiply(gain, residual));
         }
     };
-    if constexpr (std::remove_cvref_t<decltype(f)>::EvaluatesBatches)
-    {
-        // A batched function is called over the points' means in batches of its batchSize() under
-        // Sequential, its input and output in the result's scratch (decisions.md [batched-functions]).
-        using InMatrix = typename R::template InMatrix<Scalar>;
-        using OutMatrix = typename R::template OutMatrix<Scalar>;
-        Eigen::Index const count = points.size();
-        Eigen::Index const inRows = valueDimension(resolved.in());
-        Eigen::Index const outRows = valueDimension(resolved.space());
-        Eigen::Index const size = resolved.batchSize();
-        Eigen::Index const columns = batchColumns<P>(count, size);
-        result.batchData.resize(std::size_t((inRows + outRows) * columns));
-        Scalar * const data = result.batchData.data();
-        forEachBatch(
-            std::forward<P>(policy),
-            count,
-            size,
-            [&](Eigen::Index begin, Eigen::Index length, Eigen::Index slot) {
-                auto x = Eigen::Map<InMatrix>{data + inRows * slot, inRows, length};
-                auto values = Eigen::Map<OutMatrix>{data + inRows * columns + outRows * slot, outRows, length};
-                f.valuesOfBatch(
-                    x,
-                    values,
-                    [&](Eigen::Index j) {
-                        return conditionals.mean(begin + j);
-                    },
-                    [&](Eigen::Index j) {
-                        return points.center(begin + j);
-                    }
-                );
-                for (Eigen::Index j = 0; j < length; ++j)
-                {
-                    updatePoint(begin + j, values.col(j));
-                }
-            }
-        );
-    }
-    else
-    {
-        forEachIndex(std::forward<P>(policy), points.size(), [&](Eigen::Index i) {
-            updatePoint(i, f.valueAt(conditionals.mean(i), points.center(i)));
-        });
-    }
+    forEachPointMeasurement(std::forward<P>(policy), points, conditionals, f, result, updatePoint);
     if constexpr (!NothingLeft)
     {
         // The covariance update in the measurement's form; updates::Joseph's R is the noise plus the
         // linearization error of the measurement before it, N + Omega from the predicted measurement's parts.
         using Form = std::remove_cvref_t<decltype(resolved.covarianceUpdate())>;
-        using CovMatrix = std::remove_cvref_t<decltype(posterior.sharedCovariance())>;
+        using CovMatrix = std::remove_cvref_t<decltype(posterior.sharedSpread())>;
         if constexpr (std::is_same_v<Form, updates::Standard> || std::is_same_v<Form, updates::Symmetric>)
         {
             // The forms that subtract from the prior do it where the posterior is kept.
-            auto & shared = posterior.sharedCovariance();
+            auto & shared = posterior.sharedSpread();
             shared = prior.covarianceLower();
             shared.template triangularView<Eigen::StrictlyUpper>() = shared.transpose();
             [[maybe_unused]] auto const symmetric = [&] {
@@ -373,7 +430,7 @@ updateGivenShared(
             // updates::Joseph reads the symmetric prior while it forms the posterior.
             CovMatrix symmetric = prior.covarianceLower();
             symmetric.template triangularView<Eigen::StrictlyUpper>() = symmetric.transpose();
-            posterior.sharedCovariance() = posteriorCov(resolved.covarianceUpdate(), symmetric, gain, cross, s, [&] {
+            posterior.sharedSpread() = posteriorCov(resolved.covarianceUpdate(), symmetric, gain, cross, s, [&] {
                 auto linearization = statisticalLinearization(predicted);
                 using Linearization = decltype(linearization);
                 InnovationMatrix unexplained = linearization.errorCov;
@@ -385,47 +442,117 @@ updateGivenShared(
             });
             if constexpr (Considers)
             {
-                keepConsideredCovariance(posterior.sharedCovariance(), symmetric, considered);
+                keepConsideredCovariance(posterior.sharedSpread(), symmetric, considered);
             }
         }
     }
     return {};
 }
 
-/** Conditions each point's %Gaussian on \a measurement given the point, each as its own Kalman
- * filter, and reduces its branches with \a policy, which must keep one %Gaussian. A point the
- * policy rejects keeps its %Gaussian and gets log-likelihood \f$ -\infty \f$.
+/** Conditions every point's %Gaussian on \a measurement given the point, with one covariance for
+ * all of them: one transform at point \a reference gives the innovation covariance and gain,
+ * and each point costs an evaluation of the model's function and a mean update.
  *
- * Writes each point's log-likelihood and NIS (its most probable branch's) to \a result and the
- * posterior Gaussians to \a posterior, reusing their storage. The points are a for-each under
- * \a executionPolicy, which then runs \a policy for several points at once. Where stagesUpdate says
- * so, the function is first called once per batch of whole states, each point's assembled from its
- * %Gaussian's mean and the point, its values and Jacobians held in \a scratch, a buffer of scalars
- * from the filter's allocator (evaluateEachForUpdate(), decisions.md [batched-functions]); each
- * point's update then linearizes from its own, and is, to within rounding, the one that calls the function.
- * Where stagesPointsUpdate says so, the function is called once per batch of every point's sigma points
- * instead (evaluatePointsForEach(), MeasurementColumns), over the rest, the point's value known, so that every
- * point's transform has as many points; each point's update then takes its moments from its own outputs.
+ * Writes each point's log-likelihood and NIS to \a result and the posterior Gaussians to
+ * \a posterior, reusing their storage. The points are a for-each under \a policy.
  *
- * The general case of \ref Doucet2000 "Doucet et al. (2000)": one Kalman update per particle,
- * through update(prior, measurement, given).
+ * The measurement update of the marginalized particle filter in the case
+ * \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)" call model 1, where the linear
+ * substate's gain is the same for every particle, so the Kalman update's covariance is computed
+ * once (their §IV.B). Each point's mean moves by its own step, so the shared covariance is not
+ * reset to the tangent space at each (decisions.md [covariance-reset]): the reset is part of the shared
+ * approximation, exact where the conditional space has an identity reset, and
+ * PerPointCovariance applies it per point.
  *
- * \returns nothing, or the error of the first point whose update failed, with \a posterior
- *          unspecified (decisions.md [innovation-cholesky])
+ * Under a sigma-point method each point's predicted measurement is the model's function at the point's mean, without
+ * the method's correction of the mean for the function's curvature, which PerPointCovariance includes. For a
+ * measurement affine in the rest, the case this form is for, the correction is zero.
+ *
+ * Points whose shared covariance is held as factors are updated by updateFactorsGivenShared().
+ *
+ * \returns nothing, or, with \a posterior unspecified, the error of innovationCholesky() if the
+ *          shared innovation covariance does not factorize after the measurement's repair
+ *          (decisions.md [innovation-cholesky]), or for factors the error of their update
+ */
+template <ExecutionPolicy P, typename Points, typename Store, Measurement M, typename Likelihoods>
+[[nodiscard]] std::expected<void, GaussianError>
+updateGivenShared(
+    P && policy,
+    Points const & points,
+    Store const & conditionals,
+    Eigen::Index reference,
+    M const & measurement,
+    Likelihoods & result,
+    Store & posterior
+)
+{
+    using Scalar = typename Store::Scalar;
+    static_assert(Store::Shared);
+    auto const f = BlockGivenMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
+        points.space(),
+        measurement
+    };
+    auto const & resolved = f.resolved();
+    using R = std::remove_cvref_t<decltype(resolved)>;
+    static_assert(
+        R::HasMethod,
+        "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
+    );
+    static_assert(
+        R::HasAdditiveNoise && !R::MixtureNoise && R::InputCount == 0,
+        "a shared covariance needs additive Gaussian noise and no uncertain input; use PerPointCovariance for mixture "
+        "noise or noise through the function"
+    );
+    static_assert(!isIterated<typename R::Method>, "an update given a block does not support Iterated yet");
+    static_assert(
+        !considersInto<typename R::ConsiderType, typename Points::PathType>,
+        "consider() names blocks of the rest, the Gaussian part; the given block is known at each point, and "
+        "there is nothing of it to consider (decisions.md [consider-states])"
+    );
+    EMRYS_FILTER_ASSERT(
+        conditionals.size() == points.size() && conditionals.size() > 0
+        && "give one Gaussian per point, and at least one point"
+    );
+    if constexpr (RootPointGaussian<typename Store::ConditionalType>)
+    {
+        checkGivenUpdateOfForm<M, R, typename Points::PathType>();
+        return updateFactorsGivenShared(std::forward<P>(policy), points, conditionals, reference, f, result, posterior);
+    }
+    else
+    {
+        return updateCovarianceGivenShared(
+            std::forward<P>(policy),
+            points,
+            conditionals,
+            reference,
+            f,
+            result,
+            posterior
+        );
+    }
+}
+
+/** updateGivenEach() of points that each hold a covariance, with the measurement resolved as \a f, after \a posterior
+ * and
+ * \a result have been sized: the function called once per batch of points where that serves them.
+ *
+ * \returns nothing, or the error of the first point whose update failed, with \a posterior unspecified
  */
 template <
     ExecutionPolicy P,
     typename Points,
     typename Store,
+    typename Given,
     Measurement M,
     typename Policy,
     typename Likelihoods,
     typename Scratch>
 [[nodiscard]] std::expected<void, GaussianError>
-updateGivenEach(
+updateCovariancesGivenEach(
     P && executionPolicy,
     Points const & points,
     Store const & conditionals,
+    Given const & f,
     M const & measurement,
     Policy const & policy,
     Likelihoods & result,
@@ -434,21 +561,7 @@ updateGivenEach(
 )
 {
     using ConditionalType = typename Store::ConditionalType;
-    static_assert(!Store::Shared);
-    EMRYS_FILTER_ASSERT(
-        conditionals.size() == points.size() && conditionals.size() > 0
-        && "give one Gaussian per point, and at least one point"
-    );
-    // Each posterior is written once: the policy's, or the prior's where it rejected the point.
-    posterior.resizeLike(conditionals);
-    // Every point starts rejected; the first point's update gives the innovation's size.
-    result.reject(points.size(), 0);
-    // The measurement over the rest and a point, resolved once for every point.
     using Scalar = typename ConditionalType::Scalar;
-    auto const f = BlockGivenMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
-        points.space(),
-        measurement
-    };
     constexpr bool staged = stagesUpdate<Scalar, typename Points::SpaceType, M>;
     constexpr bool stagedPoints = !staged && stagesPointsUpdate<Scalar, typename Points::SpaceType, M>;
     auto const evaluations = [&] {
@@ -542,6 +655,116 @@ updateGivenEach(
         result.logLikelihoodData[std::size_t(i)] = measured.logLikelihood() + out.logWeight;
     });
     return result.firstError();
+}
+
+/** Conditions each point's %Gaussian on \a measurement given the point, each as its own Kalman
+ * filter, and reduces its branches with \a policy, which must keep one %Gaussian. A point the
+ * policy rejects keeps its %Gaussian and gets log-likelihood \f$ -\infty \f$.
+ *
+ * Writes each point's log-likelihood and NIS (its most probable branch's) to \a result and the
+ * posterior Gaussians to \a posterior, reusing their storage. The points are a for-each under
+ * \a executionPolicy, which then runs \a policy for several points at once. Where stagesUpdate says
+ * so, the function is first called once per batch of whole states, each point's assembled from its
+ * %Gaussian's mean and the point, its values and Jacobians held in \a scratch, a buffer of scalars
+ * from the filter's allocator (evaluateEachForUpdate(), decisions.md [batched-functions]); each
+ * point's update then linearizes from its own, and is, to within rounding, the one that calls the function.
+ * Where stagesPointsUpdate says so, the function is called once per batch of every point's sigma points
+ * instead (evaluatePointsForEach(), MeasurementColumns), over the rest, the point's value known, so that every
+ * point's transform has as many points; each point's update then takes its moments from its own outputs.
+ *
+ * The general case of \ref Doucet2000 "Doucet et al. (2000)": one Kalman update per particle,
+ * through update(prior, measurement, given).
+ *
+ * A point that holds factors of its covariance, in the square-root or U-D form, is updated in its form
+ * (updateInPlaceGiven()), each calling the model itself, and its one branch is kept or rejected by \a policy as a
+ * KalmanFilter's in that form is.
+ *
+ * \returns nothing, or the error of the first point whose update failed, with \a posterior
+ *          unspecified (decisions.md [innovation-cholesky])
+ */
+template <
+    ExecutionPolicy P,
+    typename Points,
+    typename Store,
+    Measurement M,
+    typename Policy,
+    typename Likelihoods,
+    typename Scratch>
+[[nodiscard]] std::expected<void, GaussianError>
+updateGivenEach(
+    P && executionPolicy,
+    Points const & points,
+    Store const & conditionals,
+    M const & measurement,
+    Policy const & policy,
+    Likelihoods & result,
+    Store & posterior,
+    Scratch & scratch
+)
+{
+    using ConditionalType = typename Store::ConditionalType;
+    static_assert(!Store::Shared);
+    EMRYS_FILTER_ASSERT(
+        conditionals.size() == points.size() && conditionals.size() > 0
+        && "give one Gaussian per point, and at least one point"
+    );
+    // Each posterior is written once: the policy's, or the prior's where it rejected the point.
+    posterior.resizeLike(conditionals);
+    // Every point starts rejected; the first point's update gives the innovation's size.
+    result.reject(points.size(), 0);
+    // The measurement over the rest and a point, resolved once for every point.
+    using Scalar = typename ConditionalType::Scalar;
+    auto const f = BlockGivenMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
+        points.space(),
+        measurement
+    };
+    if constexpr (RootPointGaussian<ConditionalType>)
+    {
+        static_assert(
+            isOneBranchInPlacePolicy<Policy>,
+            "a point in the square-root or U-D form has one branch and takes Collapse, Select, or a Gate over them; a "
+            "policy of the user's own is the covariance form's (decisions.md [gaussian-forms])"
+        );
+        static_cast<void>(scratch);
+        auto const accept = oneBranchAcceptor(policy);
+        forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
+            ConditionalType & own = posterior.conditional(i);
+            own = conditionals.conditional(i);
+            auto const updated = withPoint(points, i, [&](auto const & sampled) {
+                return updateInPlaceGiven<true>(own, f, sampled, accept);
+            });
+            if (!updated)
+            {
+                result.errorData[std::size_t(i)] = updated.error();
+                return;
+            }
+            if (i == 0)
+            {
+                result.innovationSize = updated->innovationSize();
+            }
+            if (!updated->accepted)
+            {
+                return;
+            }
+            result.nisData[std::size_t(i)] = updated->branches.front().nis();
+            result.logLikelihoodData[std::size_t(i)] = updated->logLikelihood();
+        });
+        return result.firstError();
+    }
+    else
+    {
+        return updateCovariancesGivenEach(
+            std::forward<P>(executionPolicy),
+            points,
+            conditionals,
+            f,
+            measurement,
+            policy,
+            result,
+            posterior,
+            scratch
+        );
+    }
 }
 
 /** A compile-time error unless the block named by the path \a Read lies in the sampled block named
@@ -767,6 +990,16 @@ updateHybridsGiven(
     };
     forEachHybridBatch(std::forward<P>(policy), points.size(), steps, updateBatch);
     return failure.result();
+}
+
+/** \returns the caches of a FixedStepModel that a Rao-Blackwellized filter reads whose points each hold \a Component, a
+ * density: those its %Gaussian's propagation reads (stepCachesFor())
+ */
+template <typename Component>
+[[nodiscard]] consteval StepCaches
+pointStepCaches()
+{
+    return stepCachesFor<Params<Component>>();
 }
 
 /** Whether \a Model is a SwitchingModel, under which each point of a Rao-Blackwellized filter holds

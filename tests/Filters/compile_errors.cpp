@@ -527,7 +527,7 @@ particleStepMixtureNoise()
 // takes no measurement known by its likelihood alone; and neither the auxiliary step nor the
 // Metropolis move takes hybrid particles [particle-steps].
 
-#if defined(RB_STEP_MIXTURE_NOISE)  // static_assert: RbParticleFilter.h: a Rao-Blackwellized particle filter's step()
+#if defined(RB_STEP_MIXTURE_NOISE)  // static_assert: RbForms.h: a Rao-Blackwellized particle filter's step()
                                     // proposes by a measurement with noise of one component
 [[maybe_unused]] void
 rbStepMixtureNoise()
@@ -949,6 +949,105 @@ rbPerPointIterated()
     };
     [[maybe_unused]] auto const updated = filter.update(makeFix(Emrys::methods::iterated(), makeNoise()));
 }
+#endif
+
+// Points that hold square-root or U-D factors take what the filters of those forms take, given each point's block; and
+// the state's distributions are those the model and the grid ask for (decisions.md [gaussian-forms],
+// [rao-blackwellized-core]).
+
+[[maybe_unused]] auto
+makeRbRoots()
+{
+    return Emrys::RbParticleFilter{
+        makeModel(),
+        Emrys::drawParticleGaussian<Position, Emrys::PerPointCovariance>(
+            Emrys::SqrtGaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()},
+            10,
+            rng
+        )
+    };
+}
+
+#if defined(RB_ROOTS_ITERATED_UPDATE)  // static_assert: FormSteps.h: an update given a block does not support Iterated
+[[maybe_unused]] void
+rbRootsIterated()
+{
+    auto filter = makeRbRoots();
+    [[maybe_unused]] auto const updated = filter.update(makeFix(Emrys::methods::iterated(), makeNoise()));
+}
+#endif
+
+#if defined(RB_ROOTS_CONSIDER_GIVEN_BLOCK)  // static_assert: FormSteps.h: consider() names blocks of the rest
+[[maybe_unused]] void
+rbRootsConsiderGivenBlock()
+{
+    auto filter = makeRbRoots();
+    [[maybe_unused]] auto const updated = filter.update(
+        Emrys::observe(
+            Emrys::methods::linearized(),
+            Emrys::measurementModel(
+                readPosition,
+                Emrys::reads(Emrys::path<Position>),
+                Emrys::additiveNoise(makeNoise())
+            ),
+            Eigen::Vector2d::Zero(),
+            Emrys::consider(Emrys::path<Position>)
+        )
+    );
+}
+#endif
+
+#if defined(RB_ROOTS_USER_POLICY)  // static_assert: RbUpdate.h: a point in the square-root or U-D form has one branch
+[[maybe_unused]] void
+rbRootsUserPolicy()
+{
+    auto filter = makeRbRoots();
+    using Conditional = typename decltype(filter)::ConditionalType;
+    auto const rejectAll = [](auto const &) {
+        return std::optional<Conditional>{};
+    };
+    [[maybe_unused]] auto const updated = filter.update(makeFix(Emrys::methods::linearized(), makeNoise()), rejectAll);
+}
+#endif
+
+#if defined(RB_PARTICLE_COMPONENT_OF_MODEL)  // static_assert: RbParticleFilter.h: a switching model takes a state whose
+                                             // particles
+using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::RbParticleFilter<
+                                              State,
+                                              Position,
+                                              Model,
+                                              Emrys::PerPointCovariance,
+                                              Emrys::SharedKernel,
+                                              Emrys::methods::Linearized,
+                                              double,
+                                              Emrys::DefaultAllocator,
+                                              Emrys::upkeep::None,
+                                              Emrys::HybridGaussian<Rest, Maneuver>>);
+#endif
+
+#if defined(RB_POINT_MASS_COMPONENT_OF_MODEL)  // static_assert: RbPointMassFilter.h: a switching model takes a state
+                                               // whose cells
+using Cells = Emrys::PointGrid<State, Position, Emrys::Finite<4>>;
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::RbPointMassFilter<
+                                              Cells,
+                                              Emrys::RandomWalk<Velocity>,
+                                              Emrys::PerPointCovariance,
+                                              Emrys::methods::Linearized,
+                                              Emrys::upkeep::None,
+                                              Emrys::HybridGaussian<typename Cells::RestSpace, Maneuver>>);
+#endif
+
+#if defined(POINT_MASS_ROOTS)  // static_assert: RbPointMassFilter.h: a grid over the whole state leaves nothing
+using Whole = Emrys::Composite<Position>;
+using Cells = Emrys::PointGrid<Whole, Position, Emrys::Finite<4>>;
+[[maybe_unused]] constexpr auto size = sizeof(Emrys::RbPointMassFilter<
+                                              Cells,
+                                              Emrys::NoProcessModel,
+                                              Emrys::PerPointCovariance,
+                                              Emrys::methods::Linearized,
+                                              Emrys::upkeep::None,
+                                              Emrys::SqrtGaussian<typename Cells::RestSpace>>);
 #endif
 
 // A measurement known only by its likelihood, which a Kalman update can't take, nor a policy, and

@@ -572,6 +572,140 @@ updateInPlace(
     }
 }
 
+/** \returns the U-D form \a rest as the UncertainInput a measurement given a block is linearized over by \a Method: by
+ * a linear method one whose covariance is not read, and otherwise its upper-triangular root, which spreads the points
+ */
+template <typename Method, typename Space, typename Scalar>
+[[nodiscard]] auto
+givenBlockPrior(UdGaussianParams<Space, Scalar> const & rest)
+{
+    if constexpr (isLinearMethod<Method>)
+    {
+        return UdInput<Space, Scalar>{rest};
+    }
+    else
+    {
+        return RootInput<Space, Scalar, Eigen::Upper>{rest.space(), rest.mean(), *rest.covarianceRoot()};
+    }
+}
+
+/** \a rest, a U-D form over a state outside a given block, conditioned in place on the measurement \a f, a
+ * BlockGivenMeasurement, at the block's \a value, as the square-root form's updateInPlaceGiven() is, by foldIntoUd().
+ *
+ * \returns what foldIntoUd() returns
+ */
+template <
+    bool Statistics,
+    typename Rest,
+    typename Scalar,
+    typename StateScalar,
+    typename Space,
+    typename P,
+    typename M,
+    typename Selection,
+    typename Value,
+    typename Accept = AcceptEvery>
+[[nodiscard]] auto
+updateInPlaceGiven(
+    UdGaussianParams<Rest, Scalar> & rest,
+    BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    Value const & value,
+    Accept const & accept = {}
+)
+{
+    using R = std::remove_cvref_t<decltype(f.resolved())>;
+    checkGivenUpdateOfForm<M, R, P>();
+    auto const considered = consideredRows(f.resolved(), rest.space());
+    return withValue(
+        linearizeGivenBlock<Scalar>(givenBlockPrior<typename R::Method>(rest), f, value),
+        [&](auto const & linearization) {
+            return foldIntoUd<typename M::CarryType, Statistics>(rest, linearization, accept, considered);
+        }
+    );
+}
+
+/** \returns the SharedFormUpdate of the U-D form \a prior by \a linearization, with the blocks \a considered kept, as
+ * foldIntoUd() updates one: each scalar of the decorrelated measurement \f$ U_R^{-1} r \f$ is folded into the factors
+ * by biermanUpdate(), whose gain \f$ \bar K_i \f$ and variance \f$ \alpha_i \f$ do not depend on the residual, and the
+ * scalars' innovations \f$ e_i = (U_R^{-1} r)_i - \sum_{j < i} h_i^T \bar K_j e_j / \alpha_j \f$ are linear in it. So
+ * row
+ * \f$ i \f$ of \f$ W \f$ gives \f$ e_i / \sqrt{\alpha_i} \f$ and column \f$ i \f$ of \f$ G \f$ is
+ * \f$ \bar K_i / \sqrt{\alpha_i} \f$; or the GaussianError foldIntoUd() returns. The factors are carried to no point's
+ * mean (decisions.md [covariance-reset]).
+ */
+template <typename Space, typename Scalar, typename MeasurementSpace, typename Noise, std::size_t K>
+[[nodiscard]] std::expected<SharedFormUpdate<UdGaussianParams<Space, Scalar>, MeasurementSpace>, GaussianError>
+sharedFormUpdate(
+    UdGaussianParams<Space, Scalar> const & prior,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
+    ConsideredRows<K> const & considered
+)
+{
+    using Form = UdGaussianParams<Space, Scalar>;
+    using Result = SharedFormUpdate<Form, MeasurementSpace>;
+    using InnovationMatrix = typename Result::InnovationMatrix;
+    using Difference = typename Form::DifferenceVectorType;
+    Eigen::Index const n = prior.differenceDimension();
+    Eigen::Index const m = linearization.jacobian.rows();
+    auto const noise = udFactorize(denseCovariance<InnovationMatrix>(linearization.noise));
+    if (!noise)
+    {
+        return std::unexpected{noise.error()};
+    }
+    auto const noiseUpper = noise->unitUpper.template triangularView<Eigen::UnitUpper>();
+    auto rows = linearization.jacobian;
+    internal::solveInPlace(noiseUpper, rows);
+    InnovationMatrix whitener = InnovationMatrix::Identity(m, m);
+    internal::solveInPlace(noiseUpper, whitener);
+    typename Result::Gain gain(n, m);
+    auto factors = prior.ud();
+    Scalar logDeterminant = 0;
+    Difference scalarGain(n);
+    Difference coefficients(n);
+    for (Eigen::Index i = 0; i < m; ++i)
+    {
+        coefficients = rows.row(i).transpose();
+        Scalar const variance = biermanUpdate(factors, coefficients, noise->diagonal(i), scalarGain);
+        if (!isFinite(variance))
+        {
+            return std::unexpected{GaussianError::NonFinite};
+        }
+        if (!(variance > Scalar(0)))
+        {
+            return std::unexpected{GaussianError::NotPositiveDefinite};
+        }
+        // The scalars before this one, whose rows of W and columns of G are scaled already, moved the mean.
+        for (Eigen::Index j = 0; j < i; ++j)
+        {
+            whitener.row(i) -= coefficients.dot(gain.col(j)) * whitener.row(j);
+        }
+        Scalar const deviation = Eigen::numext::sqrt(variance);
+        whitener.row(i) /= deviation;
+        gain.col(i) = scalarGain / deviation;
+        logDeterminant += Eigen::numext::log(variance);
+    }
+    if constexpr (K > 0)
+    {
+        // The Joseph form's factors with the gain K~ = G W, its rows at the considered blocks zeroed.
+        constexpr int N = Form::DifferenceDimensionAtCompileTime;
+        constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+        constexpr int M = InnovationMatrix::RowsAtCompileTime;
+        constexpr int MMax = InnovationMatrix::MaxRowsAtCompileTime;
+        zeroConsideredRows(gain, considered);
+        typename Result::Gain const whole = multiply(gain, whitener);
+        MatrixOf<Scalar, N, sizeSum<N, M>, NMax, sizeSum<NMax, MMax>> stacked(n, n + m);
+        stacked.leftCols(n) = prior.unitUpper();
+        stacked.leftCols(n).noalias() -=
+            multiply(whole, multiply(linearization.jacobian, asTriangular<Eigen::Upper>(prior.unitUpper())));
+        stacked.rightCols(m).noalias() = multiply(whole, noise->unitUpper);
+        MatrixOf<Scalar, sizeSum<N, M>, 1, sizeSum<NMax, MMax>, 1> weights(n + m);
+        weights.head(n) = prior.diagonal();
+        weights.tail(m) = noise->diagonal;
+        factors = modifiedWeightedGramSchmidt(stacked, weights);
+    }
+    return Result{std::move(whitener), std::move(gain), logDeterminant, std::move(factors)};
+}
+
 /** Moves the U-D form \a state forward by the affine step with transition \a transition, process noise
  * \f$ Q = C \,\mathrm{diag}(w)\, C^T \f$ given as its columns \a noiseColumns and their weights \a noiseWeights,
  * and propagated mean \a mean: the factors of \f$ F U D U^T F^T + Q \f$ by modifiedWeightedGramSchmidt() of
@@ -603,6 +737,176 @@ propagateUd(
     weights.tail(n) = noiseWeights;
     state.setMean(std::forward<Mean>(mean));
     state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+}
+
+/** Sets the U-D form \a state to the propagation of \a prior, a U-D form, through \a f by \a method, which has no
+ * reference and calls no Jacobian of its own, with the uncertain inputs \a inputs and the process noise \a noise, whose
+ * WeightedColumns are \a columns, added: what propagateUdWithNoise() does by each method. \a prior is over the state's
+ * space and may be \a state, or is over a part of it where \a f holds the rest, as a point of a Rao-Blackwellized
+ * state's does. A method with no stacked form calls \a throughMoments. The factors' rows are in the order \a order, as
+ * stepRootThrough()'s are.
+ *
+ * \returns nothing, or, with \a state unchanged, GaussianError::NotPositiveDefinite when a negative center weight
+ * leaves the propagated covariance indefinite, or the error of \a throughMoments
+ */
+template <
+    typename Method,
+    typename F,
+    typename PriorSpace,
+    typename Columns,
+    typename Noise,
+    typename Space,
+    typename Scalar,
+    typename ThroughMoments,
+    typename Order,
+    typename... Inputs>
+[[nodiscard]] std::expected<void, GaussianError>
+stepUdThrough(
+    Method const & method,
+    F const & f,
+    UdGaussianParams<PriorSpace, Scalar> const & prior,
+    Columns const & columns,
+    [[maybe_unused]] Noise const & noise,
+    UdGaussianParams<Space, Scalar> & state,
+    [[maybe_unused]] ThroughMoments const & throughMoments,
+    [[maybe_unused]] Order const & order,
+    Inputs const &... inputs
+)
+{
+    using Form = UdGaussianParams<Space, Scalar>;
+    using MatrixType = typename Form::MatrixType;
+    constexpr int N = Form::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+    auto const & space = state.space();
+    Eigen::Index const n = state.differenceDimension();
+    if constexpr (isLinearMethod<Method>)
+    {
+        using Input = UdInput<PriorSpace, Scalar>;
+        using Problem = Transform<F const, Space, Input, Inputs...>;
+        auto const input = Input{prior};
+        auto const problem = Problem{f, space, input, inputs...};
+        auto const linearized = linearizeAt(method, problem);
+        using Stacked = MatrixOf<
+            Scalar,
+            N,
+            sizeSum<Problem::InputDifferenceSize, N>,
+            NMax,
+            sizeSum<Problem::InputDifferenceMaxSize, NMax>>;
+        using StackedWeights = MatrixOf<
+            Scalar,
+            sizeSum<Problem::InputDifferenceSize, N>,
+            1,
+            sizeSum<Problem::InputDifferenceMaxSize, NMax>,
+            1>;
+        Eigen::Index const width = problem.inputDifferenceSize();
+        Stacked stacked(n, width + n);
+        StackedWeights weights(width + n);
+        problem.forEachUncertain([&]<std::size_t I>(auto const & in) {
+            Eigen::Index const d = in.differenceDimension();
+            Eigen::Index const offset = problem.differenceOffset(I);
+            using In = std::remove_cvref_t<decltype(in)>;
+            auto const block = middleColsOf<In::DifferenceDimensionAtCompileTime>(linearized.jacobian, offset, d);
+            if constexpr (I == 0)
+            {
+                stacked.middleCols(offset, d).noalias() =
+                    multiply(block, asTriangular<Eigen::Upper>(prior.unitUpper()));
+                weights.segment(offset, d) = prior.diagonal();
+            }
+            else
+            {
+                using Cov = MatrixOf<
+                    Scalar,
+                    In::DifferenceDimensionAtCompileTime,
+                    In::DifferenceDimensionAtCompileTime,
+                    In::MaxDifferenceDimensionAtCompileTime,
+                    In::MaxDifferenceDimensionAtCompileTime>;
+                auto const inColumns = weightedColumnsOf(symmetricFromLower<Cov>(covarianceLowerOf(in)));
+                stacked.middleCols(offset, d).noalias() = multiply(block, inColumns.columns);
+                weights.segment(offset, d) = inColumns.weights;
+            }
+        });
+        stacked.rightCols(n) = columns.columns;
+        weights.tail(n) = columns.weights;
+        order.orderRows(stacked);
+        state.setMean(typename Form::VectorType{linearized.mean});
+        state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+        return {};
+    }
+    else if constexpr (factorsMoments<Method>)
+    {
+        // The explained and unexplained factors over the upper root L, each column of weight one, beside
+        // the noise's weighted columns (decisions.md [second-order-methods],
+        // [divided-difference-methods]).
+        using Input = RootInput<PriorSpace, Scalar, Eigen::Upper>;
+        using Problem = Transform<F const, Space, Input, Inputs...>;
+        auto const input = Input{prior.space(), prior.mean(), *prior.covarianceRoot()};
+        auto const problem = Problem{f, space, input, inputs...};
+        auto const moments = rootMoments(method, problem, problem.root());
+        using Unexplained = decltype(moments.unexplained);
+        constexpr int Width = sizeSum<Problem::InputDifferenceSize, Unexplained::ColsAtCompileTime>;
+        constexpr int MaxWidth = sizeSum<Problem::InputDifferenceMaxSize, Unexplained::MaxColsAtCompileTime>;
+        using Stacked = MatrixOf<Scalar, N, sizeSum<Width, N>, NMax, sizeSum<MaxWidth, NMax>>;
+        using StackedWeights = MatrixOf<Scalar, sizeSum<Width, N>, 1, sizeSum<MaxWidth, NMax>, 1>;
+        Eigen::Index const explained = moments.explained.cols();
+        Eigen::Index const pairs = moments.unexplained.cols();
+        Stacked stacked(n, explained + pairs + n);
+        stacked.leftCols(explained) = moments.explained;
+        stacked.middleCols(explained, pairs) = moments.unexplained;
+        stacked.rightCols(n) = columns.columns;
+        StackedWeights weights(explained + pairs + n);
+        weights.head(explained + pairs).setOnes();
+        weights.tail(n) = columns.weights;
+        order.orderRows(stacked);
+        state.setMean(typename Form::VectorType{moments.mean});
+        state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+        return {};
+    }
+    else if constexpr (isSigmaPointMethod<Method>)
+    {
+        using Input = RootInput<PriorSpace, Scalar, Eigen::Upper>;
+        using Problem = Transform<F const, Space, Input, Inputs...>;
+        auto const input = Input{prior.space(), prior.mean(), *prior.covarianceRoot()};
+        auto const problem = Problem{f, space, input, inputs...};
+        auto deviations = transformRoot(method, problem);
+        using Deviations = decltype(deviations);
+        Eigen::Index const points = deviations.root.cols();
+        if (!deviations.centerNegative)
+        {
+            using Stacked =
+                MatrixOf<Scalar, N, sizeSum<Deviations::Points, N>, NMax, sizeSum<Deviations::MaxPoints, NMax>>;
+            using StackedWeights =
+                MatrixOf<Scalar, sizeSum<Deviations::Points, N>, 1, sizeSum<Deviations::MaxPoints, NMax>, 1>;
+            Stacked stacked(n, points + n);
+            stacked.leftCols(points) = deviations.root;
+            stacked.rightCols(n) = columns.columns;
+            StackedWeights weights(points + n);
+            weights.head(points).setOnes();
+            weights.tail(n) = columns.weights;
+            order.orderRows(stacked);
+            state.setMean(typename Form::VectorType{std::move(deviations.mean)});
+            state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
+            return {};
+        }
+        auto const spread = deviations.root.leftCols(points - 1);
+        auto const center = deviations.root.col(points - 1);
+        MatrixType cov = denseCovariance<MatrixType>(noise);
+        cov.noalias() += multiply(spread, spread.transpose());
+        cov.noalias() -= multiply(center, center.transpose());
+        internal::symmetrize(cov);
+        order.orderSymmetric(cov);
+        auto factors = udFactorize(cov);
+        if (!factors)
+        {
+            return std::unexpected{factors.error()};
+        }
+        state.setMean(typename Form::VectorType{std::move(deviations.mean)});
+        state.setUd(std::move(*factors));
+        return {};
+    }
+    else
+    {
+        return throughMoments();
+    }
 }
 
 /** Moves the U-D form \a state forward by \a dt through \a model by \a method with the process noise \a noise
@@ -643,10 +947,7 @@ propagateUdWithNoise(
 {
     using Form = UdGaussianParams<Space, Scalar>;
     using MatrixType = typename Form::MatrixType;
-    constexpr int N = Form::DifferenceDimensionAtCompileTime;
-    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
     auto const & space = state.space();
-    Eigen::Index const n = state.differenceDimension();
     // Through the covariance, factorized after: for a reference, and for a method with no stacked form. Generic, so
     // that only a branch that calls it instantiates the propagation through the moments.
     auto const throughMoments = [&]() -> std::expected<void, GaussianError> {
@@ -679,146 +980,17 @@ propagateUdWithNoise(
             [&](auto const &... inputs) -> std::expected<void, GaussianError> {
                 static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
                 auto const f = ProcessStep{resolved, dt};
-                if constexpr (isLinearMethod<Method>)
-                {
-                    auto const columns = weightedColumnsOfNoise<MatrixType>(noise);
-                    using Input = UdInput<Space, Scalar>;
-                    using Problem =
-                        Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
-                    auto const input = Input{state};
-                    auto const problem = Problem{f, space, input, inputs...};
-                    auto const linearized = linearizeAt(method, problem);
-                    using Stacked = MatrixOf<
-                        Scalar,
-                        N,
-                        sizeSum<Problem::InputDifferenceSize, N>,
-                        NMax,
-                        sizeSum<Problem::InputDifferenceMaxSize, NMax>>;
-                    using StackedWeights = MatrixOf<
-                        Scalar,
-                        sizeSum<Problem::InputDifferenceSize, N>,
-                        1,
-                        sizeSum<Problem::InputDifferenceMaxSize, NMax>,
-                        1>;
-                    Eigen::Index const width = problem.inputDifferenceSize();
-                    Stacked stacked(n, width + n);
-                    StackedWeights weights(width + n);
-                    problem.forEachUncertain([&]<std::size_t I>(auto const & in) {
-                        Eigen::Index const d = in.differenceDimension();
-                        Eigen::Index const offset = problem.differenceOffset(I);
-                        using In = std::remove_cvref_t<decltype(in)>;
-                        auto const block =
-                            middleColsOf<In::DifferenceDimensionAtCompileTime>(linearized.jacobian, offset, d);
-                        if constexpr (I == 0)
-                        {
-                            stacked.middleCols(offset, d).noalias() =
-                                multiply(block, asTriangular<Eigen::Upper>(state.unitUpper()));
-                            weights.segment(offset, d) = state.diagonal();
-                        }
-                        else
-                        {
-                            using Cov = MatrixOf<
-                                Scalar,
-                                In::DifferenceDimensionAtCompileTime,
-                                In::DifferenceDimensionAtCompileTime,
-                                In::MaxDifferenceDimensionAtCompileTime,
-                                In::MaxDifferenceDimensionAtCompileTime>;
-                            auto const inColumns = weightedColumnsOf(symmetricFromLower<Cov>(covarianceLowerOf(in)));
-                            stacked.middleCols(offset, d).noalias() = multiply(block, inColumns.columns);
-                            weights.segment(offset, d) = inColumns.weights;
-                        }
-                    });
-                    stacked.rightCols(n) = columns.columns;
-                    weights.tail(n) = columns.weights;
-                    state.setMean(typename Form::VectorType{linearized.mean});
-                    state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
-                    return {};
-                }
-                else if constexpr (factorsMoments<Method>)
-                {
-                    // The explained and unexplained factors over the upper root L, each column of weight one, beside
-                    // the noise's weighted columns (decisions.md [second-order-methods],
-                    // [divided-difference-methods]).
-                    using Input = RootInput<Space, Scalar, Eigen::Upper>;
-                    using Problem =
-                        Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
-                    auto const input = Input{space, state.mean(), *state.covarianceRoot()};
-                    auto const problem = Problem{f, space, input, inputs...};
-                    auto const moments = rootMoments(method, problem, problem.root());
-                    auto const columns = weightedColumnsOf(symmetricFromLower<MatrixType>(noise));
-                    using Unexplained = decltype(moments.unexplained);
-                    constexpr int Width = sizeSum<Problem::InputDifferenceSize, Unexplained::ColsAtCompileTime>;
-                    constexpr int MaxWidth =
-                        sizeSum<Problem::InputDifferenceMaxSize, Unexplained::MaxColsAtCompileTime>;
-                    using Stacked = MatrixOf<Scalar, N, sizeSum<Width, N>, NMax, sizeSum<MaxWidth, NMax>>;
-                    using StackedWeights = MatrixOf<Scalar, sizeSum<Width, N>, 1, sizeSum<MaxWidth, NMax>, 1>;
-                    Eigen::Index const explained = moments.explained.cols();
-                    Eigen::Index const pairs = moments.unexplained.cols();
-                    Stacked stacked(n, explained + pairs + n);
-                    stacked.leftCols(explained) = moments.explained;
-                    stacked.middleCols(explained, pairs) = moments.unexplained;
-                    stacked.rightCols(n) = columns.columns;
-                    StackedWeights weights(explained + pairs + n);
-                    weights.head(explained + pairs).setOnes();
-                    weights.tail(n) = columns.weights;
-                    state.setMean(typename Form::VectorType{moments.mean});
-                    state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
-                    return {};
-                }
-                else if constexpr (isSigmaPointMethod<Method>)
-                {
-                    using Input = RootInput<Space, Scalar, Eigen::Upper>;
-                    using Problem =
-                        Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
-                    auto const input = Input{space, state.mean(), *state.covarianceRoot()};
-                    auto const problem = Problem{f, space, input, inputs...};
-                    auto deviations = transformRoot(method, problem);
-                    using Deviations = decltype(deviations);
-                    Eigen::Index const points = deviations.root.cols();
-                    if (!deviations.centerNegative)
-                    {
-                        auto const columns = weightedColumnsOfNoise<MatrixType>(noise);
-                        using Stacked = MatrixOf<
-                            Scalar,
-                            N,
-                            sizeSum<Deviations::Points, N>,
-                            NMax,
-                            sizeSum<Deviations::MaxPoints, NMax>>;
-                        using StackedWeights = MatrixOf<
-                            Scalar,
-                            sizeSum<Deviations::Points, N>,
-                            1,
-                            sizeSum<Deviations::MaxPoints, NMax>,
-                            1>;
-                        Stacked stacked(n, points + n);
-                        stacked.leftCols(points) = deviations.root;
-                        stacked.rightCols(n) = columns.columns;
-                        StackedWeights weights(points + n);
-                        weights.head(points).setOnes();
-                        weights.tail(n) = columns.weights;
-                        state.setMean(typename Form::VectorType{std::move(deviations.mean)});
-                        state.setUd(modifiedWeightedGramSchmidt(stacked, weights));
-                        return {};
-                    }
-                    auto const spread = deviations.root.leftCols(points - 1);
-                    auto const center = deviations.root.col(points - 1);
-                    MatrixType cov = denseCovariance<MatrixType>(noise);
-                    cov.noalias() += multiply(spread, spread.transpose());
-                    cov.noalias() -= multiply(center, center.transpose());
-                    internal::symmetrize(cov);
-                    auto factors = udFactorize(cov);
-                    if (!factors)
-                    {
-                        return std::unexpected{factors.error()};
-                    }
-                    state.setMean(typename Form::VectorType{std::move(deviations.mean)});
-                    state.setUd(std::move(*factors));
-                    return {};
-                }
-                else
-                {
-                    return throughMoments();
-                }
+                return stepUdThrough(
+                    method,
+                    f,
+                    state,
+                    weightedColumnsOfNoise<MatrixType>(noise),
+                    noise,
+                    state,
+                    throughMoments,
+                    StateOrder{},
+                    inputs...
+                );
             },
             resolved.inputs()
         );

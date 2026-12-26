@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <random>
 #include <vector>
 
 namespace {
@@ -119,6 +120,45 @@ TEST(PagesKalmanForms, Information) {
     // Two fixes of unit variance on a prior of variance 10.
     EXPECT_NEAR(precision(0, 0), 2.1, 1e-12);
     EXPECT_NEAR((*covariance)(0, 0), 1.0 / 2.1, 1e-12);
+}
+
+TEST(PagesKalmanForms, RaoBlackwellized) {
+    double const dt = 0.5;
+    Eigen::Index const count = 500;
+    auto const motion = makeMotion();
+    auto const gps = makeGps();
+    auto const prior = makePrior();
+    auto const fixes = makeFixes();
+    auto rng = std::mt19937_64{3};
+    int taken = 0;
+
+    // snippet: rao-blackwellized
+    // Each particle holds a position and the root of its velocity's
+    // covariance, from the root of the whole state's prior.
+    auto const rootPrior = Emrys::toSqrt(prior);
+    if (!rootPrior) {
+        return;
+    }
+    auto filter = Emrys::RbParticleFilter{
+        motion,
+        Emrys::drawParticleGaussian<Position>(*rootPrior, count, rng)};
+    for (auto const & fix : fixes) {
+        // The propagation returns a std::expected, as a SqrtKalmanFilter's.
+        if (!filter.propagate(dt, rng)
+            || !filter.update(Emrys::observe(gps, fix))) {
+            break;
+        }
+        ++taken;  // hide
+    }
+    // end snippet: rao-blackwellized
+
+    EXPECT_EQ(taken, 4);
+    auto const density = filter.state().toDensity();
+    ASSERT_TRUE(density);
+    // The filter approximates the Kalman filter, by draws that differ
+    // between standard libraries, so the bound is wide.
+    auto const expected = covarianceForm();
+    EXPECT_LT((density->moments().mean() - expected.mean()).norm(), 0.6);
 }
 
 TEST(PagesKalmanForms, NoPrior) {

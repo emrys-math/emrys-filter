@@ -32,6 +32,7 @@
 #include <EmrysFilter/Distributions/GaussianForm.h>
 #include <EmrysFilter/Distributions/InfoGaussian.h>
 #include <EmrysFilter/Distributions/Moments.h>
+#include <EmrysFilter/Distributions/PointForms.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/SqrtInfoGaussian.h>
@@ -1310,6 +1311,124 @@ foldedAtPrior(Form const & state, R const & resolved, Fold const & fold, Get con
     return folded ? std::optional<Factor>{get(atPrior)} : std::optional<Factor>{};
 }
 
+/** The array form of the square-root form's update (foldIntoSqrt()), formed from the lower-triangular root of the prior
+ * covariance and a measurement's linearization and reflected: the innovation's factor \f$ L_{yy} \f$, the gain's factor
+ * \f$ L_{xy} \f$, and a root of the posterior covariance. \a Considers says whether the measurement considers blocks,
+ * for which it keeps what the Joseph form's root reads of the array before the reflections change it.
+ */
+template <typename Space, typename MeasurementSpace, typename Scalar, bool Considers>
+class SqrtUpdateArray
+{
+    using StateTypes = Moments<Space, Scalar>;                                           ///< the state's types
+    using InnovationTypes = Moments<MeasurementSpace, Scalar>;                           ///< the innovation's types
+    static constexpr int N = StateTypes::DifferenceDimensionAtCompileTime;               ///< the state's differences
+    static constexpr int NMax = StateTypes::MaxDifferenceDimensionAtCompileTime;         ///< a bound on them
+    static constexpr int M = InnovationTypes::DifferenceDimensionAtCompileTime;          ///< the innovation's
+    static constexpr int MMax = InnovationTypes::MaxDifferenceDimensionAtCompileTime;    ///< a bound on them
+    using StateColumns = MatrixOf<Scalar, sizeSum<M, N>, N, sizeSum<MMax, NMax>, NMax>;  ///< W's state columns
+    using NoiseColumns = MatrixOf<Scalar, sizeSum<M, N>, M, sizeSum<MMax, NMax>, MMax>;  ///< W's noise columns
+
+    /// H S, kept for the consider update; nothing for the full update
+    using SpreadJacobian = std::conditional_t<Considers, MatrixOf<Scalar, M, N, MMax, NMax>, std::monostate>;
+    /// S_0^{1/2}, kept for the consider update; nothing for the full update
+    using NoiseRoot = std::conditional_t<Considers, typename InnovationTypes::MatrixType, std::monostate>;
+
+public:
+
+    using MatrixType = typename StateTypes::MatrixType;     ///< a matrix over the state's differences
+    using GainFactor = MatrixOf<Scalar, N, M, NMax, MMax>;  ///< \f$ L_{xy} \f$
+
+    /** Forms the array from \a factor, the prior's lower-triangular root, and \a linearization, and reflects it. */
+    template <typename Linearization>
+    SqrtUpdateArray(MatrixType const & factor, Linearization const & linearization)
+        : m_n{factor.rows()}
+        , m_m{linearization.jacobian.rows()}
+        , m_columns(m_m + m_n, m_n)
+        , m_lower(m_m + m_n, m_m)
+    {
+        // The columns of W, the state's and the noise's. The noise's root is lower triangular, so its
+        // column j is zero above row j: the pivoted root of a noise that is not positive definite is
+        // triangularized first.
+        blockOf<M, N>(m_columns, 0, 0, m_m, m_n).noalias() =
+            multiply(linearization.jacobian, asTriangular<Eigen::Lower>(factor));
+        blockOf<N, N>(m_columns, m_m, 0, m_n, m_n) = factor;
+        blockOf<M, M>(m_lower, 0, 0, m_m, m_m) = lowerNoiseRoot(linearization.noise);
+        blockOf<N, M>(m_lower, m_m, 0, m_n, m_m).setZero();
+        if constexpr (Considers)
+        {
+            m_spreadJacobian = blockOf<M, N>(m_columns, 0, 0, m_m, m_n);
+            m_noiseRoot = blockOf<M, M>(m_lower, 0, 0, m_m, m_m);
+        }
+        reflectNoiseColumns(m_columns, m_lower);
+    }
+
+    /** \returns \f$ L_{yy} \f$, the innovation covariance's lower-triangular factor */
+    [[nodiscard]] auto
+    innovationFactor() const
+    {
+        return blockOf<M, M>(m_lower, 0, 0, m_m, m_m);
+    }
+
+    /** \returns whether \f$ L_{yy} \f$ has a zero on its diagonal, which makes the innovation covariance singular */
+    [[nodiscard]] bool
+    isSingular() const
+    {
+        return (innovationFactor().diagonal().array() == Scalar(0)).any();
+    }
+
+    /** \returns the innovation covariance's log-determinant */
+    [[nodiscard]] Scalar
+    logDeterminant() const
+    {
+        return Scalar(2) * innovationFactor().diagonal().array().abs().log().sum();
+    }
+
+    /** \returns \f$ L_{xy} \f$, the gain times \f$ L_{yy} \f$ */
+    [[nodiscard]] GainFactor
+    gainFactor() const
+    {
+        return blockOf<N, M>(m_lower, m_m, 0, m_n, m_m);
+    }
+
+    /** \returns a root of the posterior covariance, square and not triangular: what the reflections left of the state
+     * columns, or, with blocks considered, the Joseph form's from the prior's \a factor and \a gainFactor, whose rows
+     * at the considered blocks are zero
+     */
+    [[nodiscard]] MatrixType
+    posteriorRoot([[maybe_unused]] MatrixType const & factor, [[maybe_unused]] GainFactor const & gainFactor) const
+    {
+        if constexpr (Considers)
+        {
+            // The Joseph form's root [(I - K~ H) S, K~ S_0^(1/2)], with K~ = (K L_yy) L_yy^-1 solved
+            // from the right, as its transpose: L_yy^T K~^T = (K L_yy)^T.
+            using GainTranspose = MatrixOf<Scalar, M, N, MMax, NMax>;
+            GainTranspose gainT = gainFactor.transpose();
+            internal::solveInPlace(innovationFactor().transpose().template triangularView<Eigen::Upper>(), gainT);
+            using JosephRoot = MatrixOf<Scalar, N, sizeSum<N, M>, NMax, sizeSum<NMax, MMax>>;
+            JosephRoot joseph(m_n, m_n + m_m);
+            joseph.leftCols(m_n) = factor;
+            joseph.leftCols(m_n).noalias() -= multiply(gainT.transpose(), m_spreadJacobian);
+            joseph.rightCols(m_m).noalias() = multiply(gainT.transpose(), m_noiseRoot);
+            return MatrixType{lowerTriangularRoot(joseph)};
+        }
+        else
+        {
+            return MatrixType{blockOf<N, N>(m_columns, m_m, 0, m_n, m_n)};
+        }
+    }
+
+private:
+
+    Eigen::Index m_n;        ///< the state's differences
+    Eigen::Index m_m;        ///< the innovation's
+    StateColumns m_columns;  ///< the state columns, reflected
+    NoiseColumns m_lower;    ///< the noise columns, reflected
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS SpreadJacobian m_spreadJacobian =
+        internal::uninitialized<SpreadJacobian>();  ///< \f$ H S \f$, or nothing
+    EMRYS_FILTER_NO_UNIQUE_ADDRESS NoiseRoot m_noiseRoot =
+        internal::uninitialized<NoiseRoot>();  ///< \f$ S_0^{1/2} \f$, or nothing
+};
+
 /** Folds the linearization \a linearization of a measurement into the square-root form \a state
  * (decisions.md [gaussian-forms]): the joint of the innovation and the state has the rectangular root
  * \f[ W = \begin{bmatrix} H S & S_0^{1/2} \\ S & 0 \end{bmatrix}, \qquad
@@ -1379,46 +1498,18 @@ foldIntoSqrt(
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
     using InnovationGaussian = GaussianParams<MeasurementSpace, Scalar>;
-    constexpr int N = Form::DifferenceDimensionAtCompileTime;
-    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
-    constexpr int M = InnovationGaussian::DifferenceDimensionAtCompileTime;
-    constexpr int MMax = InnovationGaussian::MaxDifferenceDimensionAtCompileTime;
-    using StateColumns = MatrixOf<Scalar, sizeSum<M, N>, N, sizeSum<MMax, NMax>, NMax>;
-    using NoiseColumns = MatrixOf<Scalar, sizeSum<M, N>, M, sizeSum<MMax, NMax>, MMax>;
-    using GainFactor = MatrixOf<Scalar, N, M, NMax, MMax>;
     constexpr bool Considers = K > 0;
-    // What the consider update's Joseph form reads of W before the reflections change it: H S and
-    // S_0^{1/2}. Nothing for the full update.
-    using SpreadJacobian = std::conditional_t<Considers, MatrixOf<Scalar, M, N, MMax, NMax>, std::monostate>;
-    using NoiseRoot = std::conditional_t<Considers, typename InnovationGaussian::MatrixType, std::monostate>;
     auto const & space = state.space();
-    Eigen::Index const n = state.differenceDimension();
     Eigen::Index const m = linearization.residual.size();
     auto const & factor = state.root();
 
-    // The columns of W, the state's and the noise's. The noise's root is lower triangular, so its
-    // column j is zero above row j: the pivoted root of a noise that is not positive definite is
-    // triangularized first.
-    StateColumns columns(m + n, n);
-    columns.topRows(m).noalias() = multiply(linearization.jacobian, asTriangular<Eigen::Lower>(factor));
-    columns.bottomRows(n) = factor;
-    NoiseColumns lower(m + n, m);
-    lower.topRows(m) = lowerNoiseRoot(linearization.noise);
-    lower.bottomRows(n).setZero();
-    auto spreadJacobian = internal::uninitialized<SpreadJacobian>();
-    auto noiseRoot = internal::uninitialized<NoiseRoot>();
-    if constexpr (Considers)
-    {
-        spreadJacobian = columns.topRows(m);
-        noiseRoot = lower.topRows(m);
-    }
-    reflectNoiseColumns(columns, lower);
-    auto const innovationFactor = blockOf<M, M>(lower, 0, 0, m, m);
-    if ((innovationFactor.diagonal().array() == Scalar(0)).any())
+    auto const array = SqrtUpdateArray<Space, MeasurementSpace, Scalar, Considers>{factor, linearization};
+    if (array.isSingular())
     {
         return std::unexpected{GaussianError::NotPositiveDefinite};
     }
-    GainFactor gainFactor = lower.bottomRows(n);
+    auto const innovationFactor = array.innovationFactor();
+    auto gainFactor = array.gainFactor();
     if constexpr (Considers)
     {
         // K L_yy's rows at the considered blocks zeroed, so the step leaves them [consider-states].
@@ -1427,10 +1518,7 @@ foldIntoSqrt(
 
     typename InnovationGaussian::DifferenceVectorType whitened = linearization.residual;
     internal::solveInPlace(innovationFactor.template triangularView<Eigen::Lower>(), whitened);
-    auto const statistics = InnovationStatistics<Scalar>{
-        whitened.squaredNorm(),
-        Scalar(2) * innovationFactor.diagonal().array().abs().log().sum()
-    };
+    auto const statistics = InnovationStatistics<Scalar>{whitened.squaredNorm(), array.logDeterminant()};
     auto innovationCov = internal::plainFrom<typename InnovationGaussian::MatrixType>(
         multiply(innovationFactor, innovationFactor.transpose())
     );
@@ -1450,26 +1538,7 @@ foldIntoSqrt(
     // What the reflections left of the state columns, below the rows they zeroed, is a root of the
     // posterior covariance; carried to the new mean by the carry, where it changes anything, and
     // triangularized once.
-    typename Form::MatrixType posterior = [&] {
-        if constexpr (Considers)
-        {
-            // The Joseph form's root [(I - K~ H) S, K~ S_0^(1/2)], with K~ = (K L_yy) L_yy^-1 solved
-            // from the right, as its transpose: L_yy^T K~^T = (K L_yy)^T.
-            using GainTranspose = MatrixOf<Scalar, M, N, MMax, NMax>;
-            GainTranspose gainT = gainFactor.transpose();
-            internal::solveInPlace(innovationFactor.transpose().template triangularView<Eigen::Upper>(), gainT);
-            using JosephRoot = MatrixOf<Scalar, N, sizeSum<N, M>, NMax, sizeSum<NMax, MMax>>;
-            JosephRoot joseph(n, n + m);
-            joseph.leftCols(n) = factor;
-            joseph.leftCols(n).noalias() -= multiply(gainT.transpose(), spreadJacobian);
-            joseph.rightCols(m).noalias() = multiply(gainT.transpose(), noiseRoot);
-            return typename Form::MatrixType{lowerTriangularRoot(joseph)};
-        }
-        else
-        {
-            return typename Form::MatrixType{blockOf<N, N>(columns, m, 0, n, n)};
-        }
-    }();
+    typename Form::MatrixType posterior = array.posteriorRoot(factor, gainFactor);
     if constexpr (!std::is_same_v<Kept, std::monostate>)
     {
         if (kept)
@@ -2087,6 +2156,251 @@ updateInPlace(
     }
 }
 
+/** The blocks read by a measurement over a whole %Gaussian: every difference coordinate, as assembleLinearization()
+ * asks for them.
+ */
+template <int Size, int MaxSize>
+struct EveryDifference
+{
+    IndexVector<Size, MaxSize> indices;  ///< every coordinate, in order
+
+    /** \returns the coordinates */
+    [[nodiscard]] IndexVector<Size, MaxSize> const &
+    differenceIndices() const
+    {
+        return indices;
+    }
+};
+
+/** \returns the MeasurementLinearization over \a rest, the %Gaussian over a state outside a given block as an
+ * UncertainInput whose root its method takes, of the measurement \a f, a BlockGivenMeasurement, at the block's
+ * \a value: by a linear method at the mean of \a rest, or from a sigma-point method's moments over it, as
+ * linearizeMeasurementAtPoint() and linearizeMeasurementAtRoot() take a measurement of a whole state. By axes that can
+ * fail, a \c std::expected of it.
+ */
+template <typename Scalar, typename Rest, typename F, typename Value>
+[[nodiscard]] auto
+linearizeGivenBlock(Rest const & rest, F const & f, Value const & value)
+{
+    auto const & resolved = f.resolved();
+    using R = std::remove_cvref_t<decltype(resolved)>;
+    using Space = typename Rest::SpaceType;
+    constexpr int N = Rest::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Rest::MaxDifferenceDimensionAtCompileTime;
+    Space const & space = rest.space();
+    auto const reads = EveryDifference<N, NMax>{consecutiveIndices<N, NMax>(0, rest.differenceDimension())};
+    return std::apply(
+        [&](auto const &... inputs) {
+            if constexpr (isLinearMethod<typename R::Method>)
+            {
+                return linearizeMeasurementOver(
+                    resolved,
+                    resolved.method(),
+                    f,
+                    [&](auto const & problem, auto const & linearized) {
+                        using Problem = std::remove_cvref_t<decltype(problem)>;
+                        auto const assembled = [&](auto const & omega) {
+                            return assembleLinearization<Scalar>(
+                                space,
+                                reads,
+                                resolved,
+                                problem.outputSpace(),
+                                linearized.mean,
+                                middleColsOf<N>(
+                                    linearized.jacobian,
+                                    problem.differenceOffset(0),
+                                    rest.differenceDimension()
+                                ),
+                                omega
+                            );
+                        };
+                        if constexpr (R::InputCount == 0 && !UncertainInput<Value> && hasDiagonalNoise<R>)
+                        {
+                            return assembled(ZeroOmega{});
+                        }
+                        else
+                        {
+                            // The uncertain inputs carried through the Jacobian, the given block's value too where it
+                            // is one.
+                            Eigen::Index const m = problem.outputDifferenceSize();
+                            typename Problem::OutputMatrix omega = Problem::OutputMatrix::Zero(m, m);
+                            problem.forEachUncertain([&]<std::size_t I>(auto const & input) {
+                                if constexpr (I != 0)
+                                {
+                                    using In = std::remove_cvref_t<decltype(input)>;
+                                    using Cov = MatrixOf<
+                                        Scalar,
+                                        In::DifferenceDimensionAtCompileTime,
+                                        In::DifferenceDimensionAtCompileTime,
+                                        In::MaxDifferenceDimensionAtCompileTime,
+                                        In::MaxDifferenceDimensionAtCompileTime>;
+                                    auto const block = middleColsOf<In::DifferenceDimensionAtCompileTime>(
+                                        linearized.jacobian,
+                                        problem.differenceOffset(I),
+                                        input.differenceDimension()
+                                    );
+                                    omega.noalias() += multiply(
+                                        multiply(block, symmetricFromLower<Cov>(covarianceLowerOf(input))),
+                                        block.transpose()
+                                    );
+                                }
+                            });
+                            return assembled(omega);
+                        }
+                    },
+                    withCross(rest),
+                    value,
+                    inputs...
+                );
+            }
+            else
+            {
+                return withValue(
+                    transformMeasurementOver(resolved, resolved.method(), f, withCross(rest), value, inputs...),
+                    [&](auto const & predicted) {
+                        return linearizationOfPredicted<Scalar>(space, reads, resolved, predicted);
+                    }
+                );
+            }
+        },
+        resolved.inputs()
+    );
+}
+
+/** A compile-time error unless the square-root and U-D forms take the measurement \a M given the block named by the
+ * path
+ * \a P, the measurement resolved as \a R: one with a method, not Iterated, that repairs no innovation covariance, has
+ * noise the forms take, and considers nothing in the given block.
+ */
+template <typename M, typename R, typename P>
+consteval void
+checkGivenUpdateOfForm()
+{
+    static_assert(
+        R::HasMethod,
+        "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
+    );
+    static_assert(!isIterated<typename R::Method>, "an update given a block does not support Iterated yet");
+    static_assert(
+        !considersInto<typename R::ConsiderType, P>,
+        "consider() names blocks of the rest, the Gaussian part; the given block is known at each point, and "
+        "there is nothing of it to consider (decisions.md [consider-states])"
+    );
+    static_assert(
+        !hasInnovationRepair<M>,
+        "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
+    );
+    static_assert(internal::checkNoiseFixedForForm<M>());
+}
+
+/** \returns the square-root form \a rest as the UncertainInput a measurement given a block is linearized over, its root
+ * taken as it is
+ */
+template <typename Method, typename Space, typename Scalar>
+[[nodiscard]] RootInput<Space, Scalar>
+givenBlockPrior(SqrtGaussianParams<Space, Scalar> const & rest)
+{
+    return {rest.space(), rest.mean(), rest.root()};
+}
+
+/** \a rest, a square-root form over a state outside a given block, conditioned in place on the measurement \a f, a
+ * BlockGivenMeasurement, at the block's \a value: updateInPlace() of the form with the block given, as
+ * updateBranchesWith() is the covariance form's (decisions.md [gaussian-forms], [rao-blackwellized-core]). \a accept,
+ * an acceptor (see AcceptEvery), is asked on the NIS before \a rest is written.
+ *
+ * \returns what foldIntoSqrt() returns
+ */
+template <
+    bool Statistics,
+    typename Rest,
+    typename Scalar,
+    typename StateScalar,
+    typename Space,
+    typename P,
+    typename M,
+    typename Selection,
+    typename Value,
+    typename Accept = AcceptEvery>
+[[nodiscard]] auto
+updateInPlaceGiven(
+    SqrtGaussianParams<Rest, Scalar> & rest,
+    BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    Value const & value,
+    Accept const & accept = {}
+)
+{
+    using R = std::remove_cvref_t<decltype(f.resolved())>;
+    checkGivenUpdateOfForm<M, R, P>();
+    auto const considered = consideredRows(f.resolved(), rest.space());
+    return withValue(
+        linearizeGivenBlock<Scalar>(givenBlockPrior<typename R::Method>(rest), f, value),
+        [&](auto const & linearization) {
+            return foldIntoSqrt<typename M::CarryType>(rest, linearization, accept, considered);
+        }
+    );
+}
+
+/** One update of a square-root or U-D form for every point of a Rao-Blackwellized state whose points share a covariance
+ * (decisions.md [rao-blackwellized-core]): what depends on the shared factors and the measurement's Jacobian alone. A
+ * point whose innovation is \f$ r \f$ has the whitened innovation \f$ w = W r \f$, the NIS \f$ |w|^2 \f$, and the step
+ * \f$ G w \f$ of its mean.
+ *
+ * \tparam Form              the %Gaussian over the rest
+ * \tparam MeasurementSpace  the measurement space
+ */
+template <typename Form, typename MeasurementSpace>
+struct SharedFormUpdate
+{
+    using Scalar = typename Form::Scalar;                           ///< the scalar type
+    using InnovationTypes = Moments<MeasurementSpace, Scalar>;      ///< the innovation's types
+    using InnovationMatrix = typename InnovationTypes::MatrixType;  ///< a matrix over the innovation
+
+    /// the state's differences by the innovation's
+    using Gain = MatrixOf<
+        Scalar,
+        Form::DifferenceDimensionAtCompileTime,
+        InnovationTypes::DifferenceDimensionAtCompileTime,
+        Form::MaxDifferenceDimensionAtCompileTime,
+        InnovationTypes::MaxDifferenceDimensionAtCompileTime>;
+
+    InnovationMatrix whitener;  ///< \f$ W \f$, with \f$ W S W^T = I \f$ for the innovation covariance \f$ S \f$
+    Gain gain;                  ///< \f$ G = K W^{-1} \f$, its rows at the considered blocks zero
+    Scalar logDeterminant;      ///< \f$ \log|S| \f$
+    SpreadOf<Form> posterior;   ///< the posterior covariance's factors, as the form holds them
+};
+
+/** \returns the SharedFormUpdate of the square-root form \a prior by \a linearization, with the blocks \a considered
+ * kept, as foldIntoSqrt() updates one: \f$ W = L_{yy}^{-1} \f$ and \f$ G = L_{xy} \f$; or
+ * GaussianError::NotPositiveDefinite where it returns it. The factor is carried to no point's mean, which is part of
+ * the shared approximation (decisions.md [covariance-reset]).
+ */
+template <typename Space, typename Scalar, typename MeasurementSpace, typename Noise, std::size_t K>
+[[nodiscard]] std::expected<SharedFormUpdate<SqrtGaussianParams<Space, Scalar>, MeasurementSpace>, GaussianError>
+sharedFormUpdate(
+    SqrtGaussianParams<Space, Scalar> const & prior,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
+    ConsideredRows<K> const & considered
+)
+{
+    using Result = SharedFormUpdate<SqrtGaussianParams<Space, Scalar>, MeasurementSpace>;
+    using InnovationMatrix = typename Result::InnovationMatrix;
+    auto const array = SqrtUpdateArray<Space, MeasurementSpace, Scalar, (K > 0)>{prior.root(), linearization};
+    if (array.isSingular())
+    {
+        return std::unexpected{GaussianError::NotPositiveDefinite};
+    }
+    Eigen::Index const m = linearization.jacobian.rows();
+    auto gain = array.gainFactor();
+    if constexpr (K > 0)
+    {
+        zeroConsideredRows(gain, considered);
+    }
+    InnovationMatrix whitener = InnovationMatrix::Identity(m, m);
+    internal::solveInPlace(array.innovationFactor().template triangularView<Eigen::Lower>(), whitener);
+    auto posterior = lowerTriangularRoot(array.posteriorRoot(prior.root(), gain));
+    return Result{std::move(whitener), std::move(gain), array.logDeterminant(), std::move(posterior)};
+}
+
 /** Moves the square-root form \a state forward by the affine step with transition \a transition,
  * process noise root \a noiseRoot (\f$ Q = G G^T \f$), and propagated mean \a mean:
  * \f$ S' = \mathrm{tri}([\,F S \;\; G\,]) \f$, the lower-triangular factor of
@@ -2117,18 +2431,26 @@ propagateRoot(
 /** Sets the square-root form \a state to a sigma-point propagation's result, \a deviations, a SigmaRoot, with
  * the process noise \a noise, whose root is \a noiseRoot, added: the mean, and the factor triangularized from
  * the weighted deviations beside the noise root (\ref VanDerMerwe2001 "van der Merwe and Wan (2001)"), or, under
- * a negative center weight, the factor of the covariance they form with the center's term subtracted.
+ * a negative center weight, the factor of the covariance they form with the center's term subtracted. The factor's
+ * rows are in the order \a order, a StateOrder or a SplitOrder.
  *
  * \returns nothing, or GaussianError::NotPositiveDefinite, with \a state unchanged, when that covariance is
  *          not positive definite
  */
-template <typename Space, typename Scalar, typename Deviations, typename NoiseRoot, typename Noise>
+template <
+    typename Space,
+    typename Scalar,
+    typename Deviations,
+    typename NoiseRoot,
+    typename Noise,
+    typename Order = StateOrder>
 [[nodiscard]] std::expected<void, GaussianError>
 applyRootDeviations(
     SqrtGaussianParams<Space, Scalar> & state,
     Deviations deviations,
     NoiseRoot const & noiseRoot,
-    Noise const & noise
+    Noise const & noise,
+    Order const & order = {}
 )
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
@@ -2143,6 +2465,7 @@ applyRootDeviations(
         Stacked stacked(n, points + n);
         stacked.leftCols(points) = deviations.root;
         stacked.rightCols(n) = noiseRoot;
+        order.orderRows(stacked);
         state.setMean(typename Form::VectorType{std::move(deviations.mean)});
         state.setRoot(lowerTriangularRoot(stacked));
         return {};
@@ -2153,6 +2476,7 @@ applyRootDeviations(
     cov.noalias() += multiply(spread, spread.transpose());
     cov.noalias() -= multiply(center, center.transpose());
     internal::symmetrize(cov);
+    order.orderSymmetric(cov);
     auto const cholesky = CholeskyFactorization<MatrixType>{cov};
     if (!cholesky.isPositiveDefinite())
     {
@@ -2166,11 +2490,16 @@ applyRootDeviations(
 /** Sets the square-root form \a state to the propagation whose moments are \a moments in their root form
  * (rootMoments()), with the noise's root \a noiseRoot: the mean, and the triangularized stack of the explained
  * factor, the unexplained factor, and \a noiseRoot, so that no covariance is formed (decisions.md
- * [second-order-methods], [divided-difference-methods]).
+ * [second-order-methods], [divided-difference-methods]), its rows in the order \a order.
  */
-template <typename Space, typename Scalar, typename Moments, typename NoiseRoot>
+template <typename Space, typename Scalar, typename Moments, typename NoiseRoot, typename Order = StateOrder>
 void
-applyRootMoments(SqrtGaussianParams<Space, Scalar> & state, Moments const & moments, NoiseRoot const & noiseRoot)
+applyRootMoments(
+    SqrtGaussianParams<Space, Scalar> & state,
+    Moments const & moments,
+    NoiseRoot const & noiseRoot,
+    Order const & order = {}
+)
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
     constexpr int N = Form::DifferenceDimensionAtCompileTime;
@@ -2190,8 +2519,104 @@ applyRootMoments(SqrtGaussianParams<Space, Scalar> & state, Moments const & mome
     stacked.leftCols(width) = moments.explained;
     stacked.middleCols(width, pairs) = moments.unexplained;
     stacked.rightCols(n) = noiseRoot;
+    order.orderRows(stacked);
     state.setMean(typename Form::VectorType{moments.mean});
     state.setRoot(lowerTriangularRoot(stacked));
+}
+
+/** Sets the square-root form \a state to the propagation of \a input, a RootInput, through \a f by \a method, which has
+ * no reference and calls no Jacobian of its own, with the uncertain inputs \a inputs and the process noise \a noise,
+ * whose root is \a noiseRoot, added: what propagateRootWithNoise() does by each method. \a input is over the state's
+ * space, or over a part of it where \a f holds the rest, as a point of a Rao-Blackwellized state's does; it is a copy,
+ * so \a state may be what it was made from. A method with no root form calls \a throughMoments. The root's rows are in
+ * the order \a order: the StateOrder of a state, or a SplitOrder, in which \a state only carries the root to its
+ * conditioning (SplitPropagation).
+ *
+ * \returns nothing, or the error of applyRootDeviations() or \a throughMoments, with \a state unchanged
+ */
+template <
+    typename Method,
+    typename F,
+    typename Input,
+    typename NoiseRoot,
+    typename Noise,
+    typename Space,
+    typename Scalar,
+    typename ThroughMoments,
+    typename Order,
+    typename... Inputs>
+[[nodiscard]] std::expected<void, GaussianError>
+stepRootThrough(
+    Method const & method,
+    F const & f,
+    Input const & input,
+    NoiseRoot const & noiseRoot,
+    [[maybe_unused]] Noise const & noise,
+    SqrtGaussianParams<Space, Scalar> & state,
+    [[maybe_unused]] ThroughMoments const & throughMoments,
+    [[maybe_unused]] Order const & order,
+    Inputs const &... inputs
+)
+{
+    using Form = SqrtGaussianParams<Space, Scalar>;
+    using Problem = Transform<F const, Space, Input, Inputs...>;
+    constexpr int N = Form::DifferenceDimensionAtCompileTime;
+    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
+    auto const & space = state.space();
+    Eigen::Index const n = state.differenceDimension();
+    if constexpr (isLinearMethod<Method>)
+    {
+        auto const problem = Problem{f, space, input, inputs...};
+        auto const linearized = linearizeAt(method, problem);
+        using Stacked = MatrixOf<
+            Scalar,
+            N,
+            sizeSum<Problem::InputDifferenceSize, N>,
+            NMax,
+            sizeSum<Problem::InputDifferenceMaxSize, NMax>>;
+        Stacked stacked(n, problem.inputDifferenceSize() + n);
+        problem.forEachUncertain([&]<std::size_t I>(auto const & inSpace) {
+            Eigen::Index const d = inSpace.differenceDimension();
+            Eigen::Index const offset = problem.differenceOffset(I);
+            using In = std::remove_cvref_t<decltype(inSpace)>;
+            auto const block = middleColsOf<In::DifferenceDimensionAtCompileTime>(linearized.jacobian, offset, d);
+            if constexpr (I == 0)
+            {
+                stacked.middleCols(offset, d).noalias() = multiply(block, asTriangular<Eigen::Lower>(inSpace.root()));
+            }
+            else
+            {
+                using Cov = MatrixOf<
+                    Scalar,
+                    In::DifferenceDimensionAtCompileTime,
+                    In::DifferenceDimensionAtCompileTime,
+                    In::MaxDifferenceDimensionAtCompileTime,
+                    In::MaxDifferenceDimensionAtCompileTime>;
+                stacked.middleCols(offset, d).noalias() =
+                    multiply(block, defaultRoot(symmetricFromLower<Cov>(covarianceLowerOf(inSpace))));
+            }
+        });
+        stacked.rightCols(n) = noiseRoot;
+        order.orderRows(stacked);
+        state.setMean(typename Form::VectorType{linearized.mean});
+        state.setRoot(lowerTriangularRoot(stacked));
+        return {};
+    }
+    else if constexpr (factorsMoments<Method>)
+    {
+        auto const problem = Problem{f, space, input, inputs...};
+        applyRootMoments(state, rootMoments(method, problem, problem.root()), noiseRoot, order);
+        return {};
+    }
+    else if constexpr (isSigmaPointMethod<Method>)
+    {
+        auto const problem = Problem{f, space, input, inputs...};
+        return applyRootDeviations(state, transformRoot(method, problem), noiseRoot, noise, order);
+    }
+    else
+    {
+        return throughMoments();
+    }
 }
 
 /** Moves the square-root form \a state forward by \a dt through \a model by \a method with the
@@ -2234,10 +2659,7 @@ propagateRootWithNoise(
 {
     using Form = SqrtGaussianParams<Space, Scalar>;
     using MatrixType = typename Form::MatrixType;
-    constexpr int N = Form::DifferenceDimensionAtCompileTime;
-    constexpr int NMax = Form::MaxDifferenceDimensionAtCompileTime;
     auto const & space = state.space();
-    Eigen::Index const n = state.differenceDimension();
     // Through the covariance, factorized after: for a reference, and for a method with no root form.
     // Generic, so that only a branch that calls it instantiates the propagation through the moments.
     auto const throughMoments = [&]() -> std::expected<void, GaussianError> {
@@ -2272,63 +2694,17 @@ propagateRootWithNoise(
                 MatrixType const noiseRoot = defaultRoot(denseCovariance<MatrixType>(noise));
                 static_assert(internal::stepTransformTakes<Method, std::remove_cvref_t<decltype(resolved)>>());
                 auto const f = ProcessStep{resolved, dt};
-                using Input = RootInput<Space, Scalar>;
-                using Problem = Transform<decltype(f) const, Space, Input, std::remove_cvref_t<decltype(inputs)>...>;
-                auto const input = Input{space, state.mean(), state.root()};
-                if constexpr (isLinearMethod<Method>)
-                {
-                    auto const problem = Problem{f, space, input, inputs...};
-                    auto const linearized = linearizeAt(method, problem);
-                    using Stacked = MatrixOf<
-                        Scalar,
-                        N,
-                        sizeSum<Problem::InputDifferenceSize, N>,
-                        NMax,
-                        sizeSum<Problem::InputDifferenceMaxSize, NMax>>;
-                    Stacked stacked(n, problem.inputDifferenceSize() + n);
-                    problem.forEachUncertain([&]<std::size_t I>(auto const & inSpace) {
-                        Eigen::Index const d = inSpace.differenceDimension();
-                        Eigen::Index const offset = problem.differenceOffset(I);
-                        using In = std::remove_cvref_t<decltype(inSpace)>;
-                        auto const block =
-                            middleColsOf<In::DifferenceDimensionAtCompileTime>(linearized.jacobian, offset, d);
-                        if constexpr (I == 0)
-                        {
-                            stacked.middleCols(offset, d).noalias() =
-                                multiply(block, asTriangular<Eigen::Lower>(inSpace.root()));
-                        }
-                        else
-                        {
-                            using Cov = MatrixOf<
-                                Scalar,
-                                In::DifferenceDimensionAtCompileTime,
-                                In::DifferenceDimensionAtCompileTime,
-                                In::MaxDifferenceDimensionAtCompileTime,
-                                In::MaxDifferenceDimensionAtCompileTime>;
-                            stacked.middleCols(offset, d).noalias() =
-                                multiply(block, defaultRoot(symmetricFromLower<Cov>(covarianceLowerOf(inSpace))));
-                        }
-                    });
-                    stacked.rightCols(n) = noiseRoot;
-                    state.setMean(typename Form::VectorType{linearized.mean});
-                    state.setRoot(lowerTriangularRoot(stacked));
-                    return {};
-                }
-                else if constexpr (factorsMoments<Method>)
-                {
-                    auto const problem = Problem{f, space, input, inputs...};
-                    applyRootMoments(state, rootMoments(method, problem, problem.root()), noiseRoot);
-                    return {};
-                }
-                else if constexpr (isSigmaPointMethod<Method>)
-                {
-                    auto const problem = Problem{f, space, input, inputs...};
-                    return applyRootDeviations(state, transformRoot(method, problem), noiseRoot, noise);
-                }
-                else
-                {
-                    return throughMoments();
-                }
+                return stepRootThrough(
+                    method,
+                    f,
+                    RootInput<Space, Scalar>{space, state.mean(), state.root()},
+                    noiseRoot,
+                    noise,
+                    state,
+                    throughMoments,
+                    StateOrder{},
+                    inputs...
+                );
             },
             resolved.inputs()
         );

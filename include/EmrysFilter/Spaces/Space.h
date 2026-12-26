@@ -429,6 +429,10 @@ template <typename Scalar, int Rows, int Cols, int MaxRows, int MaxCols>
 using MatrixOf = Eigen::
     Matrix<Scalar, Rows, Cols, (MaxRows == 1 && MaxCols != 1 ? Eigen::RowMajor : Eigen::ColMajor), MaxRows, MaxCols>;
 
+/** Sum of \a Sizes, or \c Eigen::Dynamic if any is. */
+template <int... Sizes>
+inline constexpr int sizeSum = (false || ... || (Sizes == Eigen::Dynamic)) ? Eigen::Dynamic : (0 + ... + Sizes);
+
 /** How the columns of \a L and \a R pair up in plus() and minus(): an operand with one column at
  * compile time is used for every column of the other.
  */

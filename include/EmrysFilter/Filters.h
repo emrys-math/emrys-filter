@@ -14,7 +14,8 @@
  * shape the others follow, and over a form of the %Gaussian it is the filter that
  * InfoFilter.h, SqrtKalmanFilter.h, SqrtInfoFilter.h, and UdKalmanFilter.h spell [gaussian-forms];
  * MixtureFilter.h, ImmFilter.h, ParticleFilter.h, RbPointMassFilter.h, and RbParticleFilter.h
- * differ from it in their state, with RbUpdate.h shared by the last two, while HiddenMarkovFilter.h
+ * differ from it in their state, with RbUpdate.h and RbForms.h, the steps in each form of the %Gaussian, shared by the
+ * last two, while HiddenMarkovFilter.h
  * has nothing left %Gaussian [emissions]. AmmFilter.h spells the IMM on the identity chain [autonomous-multiple-model].
  * Upkeep between steps is the caller's [upkeep]: a filter holds the upkeep it was given, FilterUpkeep.h's, and
  * runs it on its state when the caller calls maintain(). So is the record of the forward pass
@@ -43,6 +44,7 @@
 #include <EmrysFilter/Filters/SqrtKalmanFilter.h>
 #include <EmrysFilter/Filters/UdKalmanFilter.h>
 #include <EmrysFilter/Filters/ParticleFilter.h>
+#include <EmrysFilter/Filters/RbForms.h>
 #include <EmrysFilter/Filters/RbUpdate.h>
 #include <EmrysFilter/Filters/RbParticleFilter.h>
 #include <EmrysFilter/Filters/RbPointMassFilter.h>

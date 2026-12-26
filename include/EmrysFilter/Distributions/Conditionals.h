@@ -5,8 +5,9 @@
  * SharedCovariance and PerPointCovariance forms, RestSpaceOf, BlockSplit, which divides a state into the block fixed at
  * points and the %Gaussian rest, Conditionals, the Gaussians over the rest stored in either form, the collapse of
  * points and conditionals into one %Gaussian, RestElements, by which a marginal over blocks of the rest ranges over the
- * points [element-marginals], and the conditioning of the rest on a drawn block. GridGaussianParams and
- * ParticleGaussianParams are built on it; the update over points is Filters/RbUpdate.h. Read GridGaussian.h next.
+ * points [element-marginals], and the draw of the sampled block with the rest conditioned on it, by what PointForms.h
+ * gives for each form of the %Gaussian. GridGaussianParams and ParticleGaussianParams are built on it; the update over
+ * points is Filters/RbUpdate.h. Read GridGaussian.h next.
  */
 
 #include <cmath>
@@ -23,7 +24,6 @@
 #include <EmrysFilter/Core/Execution.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Multiply.h>
-#include <EmrysFilter/Core/Solve.h>
 #include <EmrysFilter/Core/Stamp.h>
 #include <EmrysFilter/Core/Weights.h>
 #include <EmrysFilter/Distributions/Component.h>
@@ -32,6 +32,7 @@
 #include <EmrysFilter/Distributions/Mixture.h>
 #include <EmrysFilter/Distributions/Moments.h>
 #include <EmrysFilter/Distributions/Params.h>
+#include <EmrysFilter/Distributions/PointForms.h>
 #include <EmrysFilter/Distributions/SampleSet.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/Statistics.h>
@@ -71,11 +72,31 @@ concept CovarianceForm = std::is_same_v<C, SharedCovariance> || std::is_same_v<C
 template <typename C>
 inline constexpr bool isGaussianHybrid = false;
 
-/** A HybridParams is a point's hybrid of Gaussians when its component is a covariance %Gaussian. */
+/** A HybridParams is a point's hybrid of Gaussians when its component is a %Gaussian that a point may hold
+ * (PointGaussian).
+ */
 template <typename Component_, typename ModeSpace_, typename Allocator_>
-inline constexpr bool isGaussianHybrid<HybridParams<Component_, ModeSpace_, Allocator_>> = std::is_same_v<
-    Params<Component_>,
-    GaussianParams<typename Params<Component_>::SpaceType, typename Params<Component_>::Scalar>>;
+inline constexpr bool isGaussianHybrid<HybridParams<Component_, ModeSpace_, Allocator_>> =
+    PointGaussian<Params<Component_>>;
+
+/** The form of the %Gaussian in \a Conditional, a point's distribution over the rest: itself, or the component of a
+ * hybrid.
+ */
+template <typename Conditional>
+struct GaussianIn
+{
+    /** The %Gaussian itself. */
+    using type = Conditional;
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Component_, typename ModeSpace_, typename Allocator_>
+struct GaussianIn<HybridParams<Component_, ModeSpace_, Allocator_>>
+{
+    using type = Params<Component_>;
+};
+
+/// \endcond
 
 /** The space of \a Space outside the block named by the bare tag \a P. */
 template <typename Space, typename P>
@@ -252,7 +273,8 @@ private:
 
 /** The distributions over the rest of a state, one per point of a Rao-Blackwellized filter, stored
  * as \a Covariance says: one mean per point and one covariance for all of them, or one \a Element
- * per point, a %Gaussian by default or a hybrid of Gaussians. The storage comes from \a Allocator,
+ * per point, a %Gaussian by default, in any form a point may hold (PointGaussian), or a hybrid of
+ * Gaussians. The storage comes from \a Allocator,
  * and select() and keep() reuse it, so they allocate nothing once the points have been as many.
  */
 template <
@@ -263,17 +285,25 @@ template <
     typename Element = GaussianParams<Space, Scalar>>
 class Conditionals;
 
-/** The shared form: one mean per point in a matrix, and one covariance. */
-template <typename Space, typename Scalar_, typename Allocator>
-class Conditionals<Space, SharedCovariance, Scalar_, Allocator, GaussianParams<Space, Scalar_>>
+/** The shared form: one mean per point in a matrix, and one covariance, as \a Element, a form of the %Gaussian, holds
+ * it (PointForm).
+ */
+template <typename Space, typename Scalar_, typename Allocator, PointGaussian Element>
+class Conditionals<Space, SharedCovariance, Scalar_, Allocator, Element>
 {
+    /// what the form stores
+    using Form = PointForm<Element>;
+
 public:
 
     /** The scalar type. */
     using Scalar = Scalar_;
 
     /** A point's %Gaussian over the rest. */
-    using ConditionalType = GaussianParams<Space, Scalar>;
+    using ConditionalType = Element;
+
+    /** What the form stores for a covariance: the covariance, or its factors. */
+    using SpreadType = SpreadOf<Element>;
 
     /** A covariance over the rest's differences. */
     using MatrixType = typename ConditionalType::MatrixType;
@@ -290,7 +320,7 @@ public:
         , m_count{count}
         , m_means(ScalarAllocator(allocator))
         , m_scratch(ScalarAllocator(allocator))
-        , m_cov{conditional.covarianceLower()}
+        , m_spread{Form::spreadOf(conditional)}
     {
         m_means.resize(std::size_t(m_rows * m_count));
         means().colwise() = conditional.mean();
@@ -303,7 +333,7 @@ public:
         , m_count{other.m_count}
         , m_means(other.m_means, ScalarAllocator(allocator))
         , m_scratch(ScalarAllocator(allocator))
-        , m_cov{other.m_cov}
+        , m_spread{other.m_spread}
     {}
 
     /** Copies \a other's points into storage from its allocator (see \ref Allocation). */
@@ -325,7 +355,7 @@ public:
         m_rows = other.m_rows;
         m_count = other.m_count;
         m_means.assign(other.m_means.begin(), other.m_means.end());
-        m_cov = other.m_cov;
+        m_spread = other.m_spread;
         return *this;
     }
 
@@ -367,7 +397,7 @@ public:
         std::swap(m_count, other.m_count);
         m_means.swap(other.m_means);
         m_scratch.swap(other.m_scratch);
-        std::swap(m_cov, other.m_cov);
+        std::swap(m_spread, other.m_spread);
     }
 
     /** \returns the number of points */
@@ -391,18 +421,18 @@ public:
         return means().col(i);
     }
 
-    /** \returns the shared covariance, whatever the point */
-    [[nodiscard]] MatrixType const &
+    /** \returns the shared covariance, whatever the point (see sharedCovariance()) */
+    [[nodiscard]] decltype(auto)
     covarianceLower(Eigen::Index /*i*/) const
     {
-        return m_cov;
+        return sharedCovariance();
     }
 
     /** \returns point \a i's %Gaussian, assembled from its mean and the shared covariance */
     [[nodiscard]] ConditionalType
     conditional(Eigen::Index i) const
     {
-        return ConditionalType{m_space, mean(i), m_cov};
+        return ConditionalType{m_space, mean(i), m_spread};
     }
 
     /** Checks the shared covariance by factorizing it once, for a density's check of its state; a
@@ -438,18 +468,25 @@ public:
         return {m_means.data(), m_rows, m_count};
     }
 
-    /** \returns the shared covariance */
-    [[nodiscard]] MatrixType const &
+    /** \returns the shared covariance: the one stored, or, from a form that holds factors, the one they form */
+    [[nodiscard]] decltype(auto)
     sharedCovariance() const
     {
-        return m_cov;
+        return Form::covarianceOf(m_spread);
     }
 
-    /** \returns the shared covariance, to change it */
-    [[nodiscard]] MatrixType &
-    sharedCovariance()
+    /** \returns what the form stores for the shared covariance */
+    [[nodiscard]] SpreadType const &
+    sharedSpread() const
     {
-        return m_cov;
+        return m_spread;
+    }
+
+    /** \returns what the form stores for the shared covariance, to change it */
+    [[nodiscard]] SpreadType &
+    sharedSpread()
+    {
+        return m_spread;
     }
 
     /** Reserves room for \a count points. */
@@ -505,7 +542,7 @@ private:
     Eigen::Index m_count;                 ///< the number of points
     Buffer<Scalar, Allocator> m_means;    ///< valueDimension() by size(), column-major
     Buffer<Scalar, Allocator> m_scratch;  ///< means being rebuilt by select(), swapped in when done
-    MatrixType m_cov;                     ///< the shared covariance
+    SpreadType m_spread;                  ///< the shared covariance, as the form holds it
 };
 
 /** The per-point form: one \a Element per point, a %Gaussian or a hybrid of Gaussians. */
@@ -513,7 +550,7 @@ template <typename Space, typename Scalar_, typename Allocator, typename Element
 class Conditionals<Space, PerPointCovariance, Scalar_, Allocator, Element>
 {
     /** Whether each point holds one %Gaussian, whose mean and covariance the collapse reads. */
-    static constexpr bool IsGaussian = std::is_same_v<Element, GaussianParams<Space, Scalar_>>;
+    static constexpr bool IsGaussian = PointGaussian<Element>;
 
 public:
 
@@ -612,12 +649,13 @@ public:
         return m_conditionals[std::size_t(i)].mean();
     }
 
-    /** \returns point \a i's covariance */
-    [[nodiscard]] MatrixType const &
+    /** \returns point \a i's covariance: the one stored, or, from a form that holds factors, the one they form */
+    [[nodiscard]] decltype(auto)
     covarianceLower(Eigen::Index i) const
         requires IsGaussian
     {
-        return m_conditionals[std::size_t(i)].covarianceLower();
+        using Form = PointForm<Element>;
+        return Form::covarianceOf(Form::spreadOf(m_conditionals[std::size_t(i)]));
     }
 
     /** \returns point \a i's distribution */
@@ -736,9 +774,9 @@ struct ConditionalsAccess
     }
 };
 
-/** A view of one point's %Gaussian over the rest in a state whose points share a covariance: the point's own mean and
- * the shared covariance, read in place, which must not outlive the state's. RestElements gives it as the component of a
- * point.
+/** A view of one point's %Gaussian over the rest in a state whose points share a covariance held as one: the point's
+ * own mean and the shared covariance, read in place, which must not outlive the state's. RestElements gives it as the
+ * component of a point.
  */
 template <typename Space_, typename Scalar_>
 class SharedConditional
@@ -819,9 +857,15 @@ public:
     /// the state's allocator
     using allocator_type = typename State::allocator_type;
 
-    /** A point's distribution over the rest: the one it stores, or a view of its mean and the shared covariance. */
+    /// whether a component is a view of a point's mean and the shared covariance, whose marginal selects from both
+    static constexpr bool ViewsShared =
+        Store::Shared && std::is_same_v<typename Store::ConditionalType, GaussianParams<SpaceType, Scalar>>;
+
+    /** A point's distribution over the rest: the one it stores, a view of its mean and the shared covariance, or, where
+     * a shared covariance is held as factors, the %Gaussian of both, whose marginal computes its own.
+     */
     using ComponentType =
-        std::conditional_t<Store::Shared, SharedConditional<SpaceType, Scalar>, typename Store::ConditionalType>;
+        std::conditional_t<ViewsShared, SharedConditional<SpaceType, Scalar>, typename Store::ConditionalType>;
 
     static constexpr bool IsParams = false;  ///< a view, which a marginal copies
 
@@ -885,12 +929,14 @@ public:
         return m_state.get().logWeight(i);
     }
 
-    /** \returns the distribution of point \a i, by reference, or a view where the points share a covariance */
+    /** \returns the distribution of point \a i, by reference, or a view or a %Gaussian where the points share a
+     * covariance
+     */
     [[nodiscard]] decltype(auto)
     component(Eigen::Index i) const
     {
         Store const & store = ConditionalsAccess::conditionals(m_state.get());
-        if constexpr (Store::Shared)
+        if constexpr (ViewsShared)
         {
             auto const means = store.means();
             return ComponentType{
@@ -1055,7 +1101,8 @@ collapseGivenPoints(
 
 /** \returns the whole state as one %Gaussian, as collapseGivenPoints() gives it, with \a hybrids
  * a per-point store of hybrids of Gaussians over the rest, each collapsed over its modes first into
- * storage from \a allocator. Each hybrid must have been checked, as a density's check makes sure.
+ * storage from \a allocator, in their components' form. Each hybrid must have been checked, as a density's check makes
+ * sure.
  */
 template <typename Points, typename Store, typename WeightsDerived, typename Allocator>
 [[nodiscard]] GaussianParams<typename Points::SpaceType, typename Points::Scalar>
@@ -1068,7 +1115,8 @@ collapseGivenHybrids(
 {
     using Scalar = typename Points::Scalar;
     using Traits = ComponentTraits<typename Store::ConditionalType>;
-    using Gaussians = Conditionals<typename Points::RestSpace, PerPointCovariance, Scalar, Allocator>;
+    using Component = typename GaussianIn<typename Store::ConditionalType>::type;
+    using Gaussians = Conditionals<typename Points::RestSpace, PerPointCovariance, Scalar, Allocator, Component>;
     auto gaussians = Gaussians{Traits::collapseModes(hybrids.conditional(0)), hybrids.size(), allocator};
     for (Eigen::Index i = 1; i < hybrids.size(); ++i)
     {
@@ -1107,87 +1155,6 @@ summedModes(Store const & hybrids, Eigen::ArrayBase<WeightsDerived> const & logW
     [[maybe_unused]] auto const normalized = modes.normalize();
     EMRYS_FILTER_ASSERT(normalized && "the points' weights must define a distribution");
     return modes;
-}
-
-/** How the rest of a state depends on its sampled block under a joint %Gaussian: a factor of the
- * block's covariance, for drawing the block; the gain \f$ G = P_{rp} P_{pp}^{+} \f$, by which a
- * draw's offset from the block's mean moves the rest's mean; and the rest's covariance given the
- * block, \f$ P_{rr} - G P_{pr} \f$.
- */
-template <typename Factor, typename Gain, typename Cov>
-struct SampledConditioning
-{
-    Factor factor;  ///< \f$ F \f$ with \f$ F F^T = P_{pp} \f$, for drawing the block
-    Gain gain;      ///< \f$ G = P_{rp} P_{pp}^{+} \f$
-    Cov cov;        ///< \f$ P_{rr} - G P_{pr} \f$, the rest's covariance given the block
-};
-
-/** \returns the SampledConditioning of the joint covariance \a cov over the whole state, split by
- * \a split. A singular block covariance, as a noiseless block has, is inverted where it is not
- * zero.
- *
- * The conditional %Gaussian of internal::conditionMoments() with the block as the given
- * coordinates, factored so that the Rao-Blackwellized particle filter's propagation
- * (\ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)", §IV) can draw the block and
- * condition the rest on every particle with one factorization.
- */
-template <typename Split, typename CovDerived>
-[[nodiscard]] auto
-sampledConditioning(Split const & split, Eigen::MatrixBase<CovDerived> const & cov)
-{
-    using Scalar = typename CovDerived::Scalar;
-    using SampledMoments = Moments<typename Split::SampledSpace, Scalar>;
-    using RestMoments = Moments<typename Split::RestSpace, Scalar>;
-    using SampledMatrix = typename SampledMoments::MatrixType;
-    using RestMatrix = typename RestMoments::MatrixType;
-    // Typed by the blocks' bounds: evaluating an indexed view would give an unbounded matrix.
-    using SampledRestMatrix = MatrixOf<
-        Scalar,
-        SampledMoments::DifferenceDimensionAtCompileTime,
-        RestMoments::DifferenceDimensionAtCompileTime,
-        SampledMoments::MaxDifferenceDimensionAtCompileTime,
-        RestMoments::MaxDifferenceDimensionAtCompileTime>;
-    using GainMatrix = MatrixOf<
-        Scalar,
-        RestMoments::DifferenceDimensionAtCompileTime,
-        SampledMoments::DifferenceDimensionAtCompileTime,
-        RestMoments::MaxDifferenceDimensionAtCompileTime,
-        SampledMoments::MaxDifferenceDimensionAtCompileTime>;
-    BlockRows const rows = split.sampledDifferenceRows();
-    auto const & rest = split.restDifferenceIndices();
-    constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
-    SampledMatrix const sampled = blockOf<SampledRows, SampledRows>(cov, rows.start, rows.start, rows.size, rows.size);
-    SampledRestMatrix const sampledRest = cov(Eigen::seqN(rows.start, rows.size), rest);
-    auto const ldlt = Eigen::LDLT<SampledMatrix>{sampled};
-    auto gain = transposedSolve<GainMatrix>(ldlt, sampledRest);
-    RestMatrix restCov = cov(rest, rest);
-    restCov -= multiply(gain, sampledRest);
-    internal::symmetrize(restCov);
-    return SampledConditioning{defaultRoot(sampled), std::move(gain), std::move(restCov)};
-}
-
-/** The rest's covariance of a joint %Gaussian whose sampled block is known exactly, as a static
- * block's is after a propagation that does not write it: the rest's own block of the joint
- * covariance, with no conditioning to do.
- */
-template <typename Cov>
-struct RestMarginal
-{
-    Cov cov;  ///< \f$ P_{rr} \f$
-};
-
-/** \returns the RestMarginal of the joint covariance \a cov over the whole state, split by \a split:
- * its rest's block, symmetrized
- */
-template <typename Split, typename CovDerived>
-[[nodiscard]] auto
-restMarginal(Split const & split, Eigen::MatrixBase<CovDerived> const & cov)
-{
-    using RestMatrix = typename Moments<typename Split::RestSpace, typename CovDerived::Scalar>::MatrixType;
-    auto const & rest = split.restDifferenceIndices();
-    RestMatrix restCov = cov(rest, rest);
-    internal::symmetrize(restCov);
-    return RestMarginal<RestMatrix>{std::move(restCov)};
 }
 
 /** Draws the sampled block from a joint %Gaussian with mean \a mean (a whole state) and the

@@ -33,6 +33,7 @@
 #include <EmrysFilter/Filters/CarriedInputs.h>
 #include <EmrysFilter/Filters/FilterUpkeep.h>
 #include <EmrysFilter/Filters/ImmFilter.h>
+#include <EmrysFilter/Filters/RbForms.h>
 #include <EmrysFilter/Filters/RbUpdate.h>
 #include <EmrysFilter/Filters/Recursion.h>
 #include <EmrysFilter/Models/Measurement.h>
@@ -46,7 +47,7 @@ namespace Emrys
 namespace internal
 {
 
-/** A particle's distribution under \a Model over \a Rest, the rest of the state: a %Gaussian, or a
+/** A particle's distribution by default under \a Model over \a Rest, the rest of the state: a %Gaussian, or a
  * hybrid over the switching model's modes from \a Allocator.
  */
 template <typename Rest, typename Scalar, typename Allocator, typename Model, bool = isSwitchingPointModel<Model>>
@@ -61,31 +62,6 @@ struct ParticleComponentOf<Rest, Scalar, Allocator, Model, true>
 {
     using type = Hybrid<Gaussian<Rest, Scalar>, typename Model::ModeSpaceType, Allocator>;  ///< the component
 };
-
-/** \returns the log-density of \a offset, a draw of the block that \a split names less its mean, under
- * the block's covariance in the joint covariance \a cov, without the constant that every joint over
- * the same block shares; or NotPositiveDefinite if the block's covariance is not positive definite.
- */
-template <typename Split, typename CovDerived, typename OffsetDerived>
-[[nodiscard]] std::expected<typename CovDerived::Scalar, NumericError>
-sampledLogDensity(
-    Split const & split,
-    Eigen::MatrixBase<CovDerived> const & cov,
-    Eigen::MatrixBase<OffsetDerived> const & offset
-)
-{
-    using Scalar = typename CovDerived::Scalar;
-    using SampledMatrix = typename Moments<typename Split::SampledSpace, Scalar>::MatrixType;
-    constexpr int SampledRows = Moments<typename Split::SampledSpace, Scalar>::DifferenceDimensionAtCompileTime;
-    BlockRows const rows = split.sampledDifferenceRows();
-    SampledMatrix const sampled = blockOf<SampledRows, SampledRows>(cov, rows.start, rows.start, rows.size, rows.size);
-    auto const cholesky = CholeskyFactorization<SampledMatrix>{sampled};
-    if (!cholesky.isPositiveDefinite())
-    {
-        return std::unexpected{NumericError::NotPositiveDefinite};
-    }
-    return Scalar(-0.5) * (cholesky.inverseQuadraticForm(offset.derived()) + cholesky.logDeterminant());
-}
 
 }  // namespace internal
 
@@ -211,6 +187,15 @@ private:
  * moved child keeps its parent's %Gaussian, the approximation of \ref He2019 "He, Khedher, and
  * Spreij (2019)". step() and auxiliaryStep() have no value to propose and are refused.
  *
+ * The particles' Gaussians may be held in the square-root or U-D form (decisions.md [gaussian-forms]), as the state
+ * given holds them: <tt>drawParticleGaussian<Position>(sqrtPrior, 500, rng)</tt> draws one from a joint
+ * SqrtGaussianParams. Each particle's whole state is then propagated in the form, conditioned on its draw within the
+ * propagated factors, and updated as a SqrtKalmanFilter or a UdKalmanFilter updates, with no covariance formed, and
+ * propagate() returns a \c std::expected, since a sigma-point method with a negative center weight may leave no
+ * factors. The model's function is called for each particle on its own, or for its sigma points together, rather than
+ * for a batch of particles (decisions.md [batched-functions]). The information forms are refused: a particle with no
+ * information has no likelihood to weight it by.
+ *
  * The filter never resamples on its own; the caller applies upkeep to state() (see
  * \ref Upkeep), as with ParticleFilter.
  *
@@ -258,6 +243,9 @@ private:
  * \tparam Allocator_   the state's allocator (see \ref Allocation)
  * \tparam Upkeep_      the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
  *                      one
+ * \tparam Component_   a particle's distribution over the rest, the state's: a Gaussian, a SqrtGaussian, or a
+ *                      UdGaussian, or a Hybrid of one of them under a SwitchingModel; a Gaussian or a Hybrid of it by
+ *                      default
  *
  * \sa ParticleGaussianParams, ParticleFilter, RbPointMassFilter, \ref Filters
  */
@@ -270,10 +258,22 @@ template <
     typename Method_ = DefaultMethodFor<Model_>,
     RealScalar Scalar_ = double,
     typename Allocator_ = DefaultAllocator,
-    typename Upkeep_ = upkeep::None>
+    typename Upkeep_ = upkeep::None,
+    typename Component_ = typename internal::
+        ParticleComponentOf<typename internal::BlockSplit<Space_, Path_>::RestSpace, Scalar_, Allocator_, Model_>::type>
 class RbParticleFilter
     : public internal::HeldUpkeep<
-          RbParticleFilter<Space_, Path_, Model_, Covariance_, Kernels_, Method_, Scalar_, Allocator_, Upkeep_>,
+          RbParticleFilter<
+              Space_,
+              Path_,
+              Model_,
+              Covariance_,
+              Kernels_,
+              Method_,
+              Scalar_,
+              Allocator_,
+              Upkeep_,
+              Component_>,
           Upkeep_>
 {
     using UpkeepBase = internal::HeldUpkeep<RbParticleFilter, Upkeep_>;  ///< what holds the upkeep
@@ -297,6 +297,23 @@ class RbParticleFilter
     using RestSpace = typename internal::BlockSplit<Space_, Path_>::RestSpace;  ///< the rest of the state
 
     static_assert(
+        Switching != internal::PointGaussian<Params<Component_>>,
+        "a switching model takes a state whose particles each hold a hybrid over its modes, and any other model one "
+        "whose particles each hold a Gaussian"
+    );
+
+    /** The %Gaussian a particle holds, itself or each mode's, and the whole state's in the same form. */
+    using RestGaussian = typename internal::GaussianIn<Params<Component_>>::type;
+    using WholeGaussian = internal::FormOver<RestGaussian, Space_>;  ///< the whole state's
+    using WholeForm = internal::PointForm<WholeGaussian>;            ///< how the whole state is conditioned
+    using RbForm = internal::RbForm<WholeGaussian>;                  ///< the form's steps
+    using Outcome = typename RbForm::Outcome;                        ///< what a step of the whole state gives
+    using PropagationResult = typename RbForm::Result;               ///< nothing, or a \c std::expected for factors
+
+    /** Whether the particles' Gaussians hold factors of their covariances. */
+    static constexpr bool Factors = internal::RootPointGaussian<RestGaussian>;
+
+    static_assert(
         internal::propagatesBy<Model_, Method_>,
         "a filter with a fixed-step model propagates by the model's method"
     );
@@ -309,14 +326,7 @@ public:
     using ModelType = Model_;    ///< the process model
     using MethodType = Method_;  ///< the propagation method
     /** The state the filter owns: a %Gaussian per particle, or a hybrid under a switching model. */
-    using StateType = ParticleGaussianParams<
-        Space_,
-        Path_,
-        Covariance_,
-        Kernels_,
-        Scalar_,
-        Allocator_,
-        typename internal::ParticleComponentOf<RestSpace, Scalar_, Allocator_, Model_>::type>;
+    using StateType = ParticleGaussianParams<Space_, Path_, Covariance_, Kernels_, Scalar_, Allocator_, Component_>;
     using ConditionalType = typename StateType::ConditionalType;  ///< a particle's distribution over the rest
     using allocator_type = Allocator_;                            ///< the state's allocator
 
@@ -445,9 +455,11 @@ public:
      * The draws are taken first, one standard normal vector per particle. With a hybrid per
      * particle, one uniform draw per particle follows, in order, by which each draws its mode.
      *
-     * \returns nothing; with a hybrid per particle, a \c std::expected with NotPositiveDefinite if
-     * a mode the chain reaches propagates the sampled block with a covariance that is not positive
-     * definite, so that the draw has no density under it, with the state unchanged
+     * \returns nothing for one %Gaussian per particle that holds its covariance; otherwise a
+     * \c std::expected, with the state unchanged on an error: for factors, in the square-root or U-D form,
+     * NotPositiveDefinite where a negative center weight leaves a propagated covariance indefinite, and with a
+     * hybrid per particle, also where a mode the chain reaches propagates the sampled block with a covariance that is
+     * not positive definite, so that the draw has no density under it (decisions.md [fallible-steps])
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
@@ -475,7 +487,7 @@ public:
         }
         else
         {
-            propagateOne(std::forward<P>(policy), rng, step, inputs...);
+            return propagateOne(std::forward<P>(policy), rng, step, inputs...);
         }
     }
 
@@ -510,7 +522,7 @@ public:
         }
         else
         {
-            propagateOneFixed(std::forward<P>(policy), rng, inputs...);
+            return propagateOneFixed(std::forward<P>(policy), rng, inputs...);
         }
     }
 
@@ -518,8 +530,8 @@ public:
      * many calls of propagate(rng, inputs...) do, with \a inputs at every step and the draws in the
      * same order.
      *
-     * \returns as propagate(rng, inputs...) does; with a hybrid per particle, the first failed step's
-     * error, the steps after it not taken
+     * \returns as propagate(rng, inputs...) does; where that may fail, the first failed step's error, the steps after
+     * it not taken
      */
     template <std::uniform_random_bit_generator G, typename... Inputs>
         requires isFixedStep<Model_>
@@ -538,7 +550,7 @@ public:
     propagate(P && policy, G & rng, Steps steps, Inputs const &... inputs)
     {
         EMRYS_FILTER_ASSERT(steps.count >= 0 && "the number of steps must be nonnegative");
-        if constexpr (Switching)
+        if constexpr (Switching || Factors)
         {
             for (Eigen::Index i = 0; i < steps.count; ++i)
             {
@@ -1322,14 +1334,14 @@ private:
      * propagate(policy, dt, rng, inputs...) without a switching model.
      */
     template <typename P, typename G, typename... Inputs>
-    void
+    PropagationResult
     propagateOne(P && policy, G & rng, Scalar_ step, Inputs const &... inputs)
     {
         auto const call = internal::modelWith(std::cref(m_steps.model()), inputs...);
         auto const resolved = internal::resolveProcess(call, m_state.space());
-        std::apply(
+        return std::apply(
             [&](auto const &... uncertain) {
-                moveParticles(
+                return moveParticles(
                     std::forward<P>(policy),
                     rng,
                     internal::particleNoise(resolved.template noise<Scalar_>(step)),
@@ -1361,15 +1373,15 @@ private:
      * propagate(policy, rng, inputs...) without a switching model.
      */
     template <typename P, typename G, typename... Inputs>
-    void
+    PropagationResult
     propagateOneFixed(P && policy, G & rng, Inputs const &... inputs)
     {
         auto const & model = m_steps.model();
         auto const call = internal::modelWith(std::cref(model.model()), inputs...);
         auto const resolved = internal::resolveProcess(call, m_state.space());
-        std::apply(
+        return std::apply(
             [&](auto const &... uncertain) {
-                moveParticles(
+                return moveParticles(
                     std::forward<P>(policy),
                     rng,
                     internal::particleNoise(model.noise()),
@@ -1402,16 +1414,23 @@ private:
 
     /** \returns the whole state propagated given a particle at \a sampled with \a conditional over the
      * rest, through \a propagate (the whole state's step) by \a method with \a inputs, with the
-     * process noise \a noise added
+     * process noise \a noise, as the form adds it, its factors in the order \a order; or the form's error
      */
-    template <typename M, typename NoiseDerived, typename Propagate, typename SampledVector, typename... Inputs>
-    [[nodiscard]] GaussianParams<Space_, Scalar_>
+    template <
+        typename M,
+        typename Noise,
+        typename Propagate,
+        typename SampledVector,
+        typename Order,
+        typename... Inputs>
+    [[nodiscard]] typename RbForm::template OutcomeIn<Order>
     propagateWhole(
         M const & method,
-        NoiseDerived const & noise,
+        Noise const & noise,
         Propagate const & propagate,
         SampledVector const & sampled,
-        GaussianParams<RestSpace, Scalar_> const & conditional,
+        RestGaussian const & conditional,
+        Order const & order,
         Inputs const &... inputs
     ) const
     {
@@ -1421,9 +1440,7 @@ private:
             split,
             sampled
         };
-        auto propagated = internal::transformBy(method, f, m_state.space(), conditional, inputs...);
-        propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
-        return propagated;
+        return RbForm::step(method, f, m_state.space(), conditional, noise, order, inputs...);
     }
 
     /** Moves each particle's value and hybrid forward: the body of every form of propagate() under a
@@ -1450,7 +1467,7 @@ private:
      *
      * \returns nothing, or NotPositiveDefinite if a mode the chain reaches propagates the sampled block
      * with a covariance that is not positive definite, or its update leaves one, or the error of a
-     * mode's update, with the state unchanged
+     * mode's update or, for factors, of its propagation, with the state unchanged
      */
     template <
         bool Guided = false,
@@ -1476,7 +1493,6 @@ private:
         using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
         using ComponentType = typename ConditionalType::ComponentType;
         using ModesType = typename ConditionalType::ModesType;
-        using Whole = GaussianParams<Space_, Scalar_>;
         constexpr int SampledValues = valueDimensionAtCompileTime<SampledSpace>;
         constexpr Scalar_ none = -Eigen::NumTraits<Scalar_>::infinity();
         m_recorded = false;
@@ -1508,6 +1524,19 @@ private:
         {
             uniforms(i) = uniform(rng);
         }
+        // Factors are made in the order their conditioning reads, so that they are factored once, but for a proposal,
+        // which is an update of the whole state in its own.
+        auto const order = [&] {
+            if constexpr (Guided)
+            {
+                return internal::StateOrder{};
+            }
+            else
+            {
+                return WholeForm::orderOf(split);
+            }
+        }();
+        using Propagated = typename RbForm::template OutcomeIn<std::remove_cvref_t<decltype(order)>>;
         auto failure = internal::FirstError{};
         // Moves particle i, with room for a value per mode of each kind.
         using ModeArray = typename ModesType::ArrayType;
@@ -1540,19 +1569,27 @@ private:
                 Eigen::Index const j = pass == 0 ? drawn : (pass - 1 < drawn ? pass - 1 : pass);
                 bool const reachable = propagatedModes.logWeight(j) > none;
                 auto const propagateFrom = [&](ComponentType const & start) {
-                    auto propagated = std::optional<Whole>{};
+                    auto propagated = std::optional<Propagated>{};
                     model.visit(j, m_steps.method(), [&](auto const & mode, auto const & modeMethod) {
                         propagated.emplace(stepOf(
                             mode,
                             modeMethod,
                             [&](auto const & method, auto const & noise, auto const & propagate, auto const &... in) {
-                                return propagateWhole(method, noise, propagate, sampled, start, in...);
+                                return propagateWhole(
+                                    method,
+                                    internal::wholeNoise<WholeGaussian>(noise),
+                                    propagate,
+                                    sampled,
+                                    start,
+                                    order,
+                                    in...
+                                );
                             }
                         ));
                     });
                     return std::move(*propagated);
                 };
-                Whole const propagated = [&] {
+                Propagated const outcome = [&] {
                     if (!mixes)
                     {
                         return propagateFrom(prior.conditional(j));
@@ -1574,7 +1611,13 @@ private:
                     );
                     return propagateFrom(mixed);
                 }();
-                auto conditioning = internal::sampledConditioning(split, propagated.covarianceLower());
+                if (!internal::holdsValue(outcome))
+                {
+                    failure.set(internal::errorOf(outcome));
+                    return;
+                }
+                auto const & propagated = internal::heldValue(outcome);
+                auto conditioning = internal::conditionPropagated(split, propagated);
                 auto const sampledMean =
                     internal::middleRowsOf<SampledValues>(propagated.mean(), rows.start, rows.size);
                 auto mean = internal::uninitialized<RestVector>();
@@ -1583,42 +1626,22 @@ private:
                     // The drawn mode is reachable, so its update is made before the draw.
                     if (reachable)
                     {
-                        auto const updated = Emrys::update(propagated, *measurement);
+                        auto const updated = RbForm::updated(propagated, *measurement);
                         if (!updated)
                         {
                             failure.set(updated.error());
                             return;
                         }
-                        static_assert(
-                            std::remove_cvref_t<decltype(*updated)>::BranchCount == 1,
-                            "a Rao-Blackwellized particle filter's step() proposes by a measurement with noise of one "
-                            "component"
-                        );
-                        auto const & proposal = updated->branches.front().posterior;
+                        auto const & proposal = updated->posterior;
+                        auto const marginal = RbForm::sampledMarginal(split, WholeForm::spreadOf(proposal));
                         auto const proposalMean =
                             internal::middleRowsOf<SampledValues>(proposal.mean(), rows.start, rows.size);
                         if (pass == 0)
                         {
-                            using SampledMoments = Moments<SampledSpace, Scalar_>;
-                            constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
-                            BlockRows const differenceRows = split.sampledDifferenceRows();
-                            typename SampledMoments::MatrixType const proposalCov =
-                                internal::blockOf<SampledRows, SampledRows>(
-                                    proposal.covarianceLower(),
-                                    differenceRows.start,
-                                    differenceRows.start,
-                                    differenceRows.size,
-                                    differenceRows.size
-                                );
-                            moved.col(i) = Emrys::plus(
-                                split.sampledSpace(),
-                                proposalMean,
-                                internal::multiply(internal::defaultRoot(proposalCov), z.col(i)).eval()
-                            );
+                            moved.col(i) = Emrys::plus(split.sampledSpace(), proposalMean, marginal.offsetOf(z.col(i)));
                         }
                         auto const fromProposal = Emrys::minus(split.sampledSpace(), moved.col(i), proposalMean).eval();
-                        auto const logProposal =
-                            internal::sampledLogDensity(split, proposal.covarianceLower(), fromProposal);
+                        auto const logProposal = marginal.logDensity(fromProposal);
                         if (!logProposal)
                         {
                             failure.set(logProposal.error());
@@ -1642,7 +1665,7 @@ private:
                 }
                 if (reachable)
                 {
-                    auto const logDensity = internal::sampledLogDensity(split, propagated.covarianceLower(), offset);
+                    auto const logDensity = RbForm::sampledLogDensity(split, propagated, conditioning, offset);
                     if (!logDensity)
                     {
                         failure.set(logDensity.error());
@@ -1652,7 +1675,7 @@ private:
                 }
                 posterior.setConditional(
                     j,
-                    ComponentType{split.restSpace(), std::move(mean), std::move(conditioning.cov)}
+                    ComponentType{split.restSpace(), std::move(mean), std::move(conditioning.spread)}
                 );
             }
             if constexpr (Guided)
@@ -1771,13 +1794,13 @@ private:
      * no cached transition that wholePropagation() takes, and a batched function, which under
      * Linearized writes its Jacobians, with no uncertain input, or under a sigma-point or divided-difference
      * method whose transform runs in stages (internal::stagesPoints) is called once per batch of every
-     * particle's points.
+     * particle's points. Particles that hold factors are stepped each by its own call.
      */
     template <typename Propagate, typename... Inputs>
     [[nodiscard]] static consteval bool
     stagesPropagation()
     {
-        if constexpr (Shared || (internal::cachesTransition<Model_> && sizeof...(Inputs) == 0))
+        if constexpr (Shared || Factors || (internal::cachesTransition<Model_> && sizeof...(Inputs) == 0))
         {
             return false;
         }
@@ -1812,10 +1835,19 @@ private:
      * in the filter's scratch (internal::forEachBatch(), decisions.md [batched-functions]); with a
      * covariance per particle, where StagesPropagation says so, every particle's mean or sigma points
      * are stepped in batches likewise first, and each particle's transform finishes from its own.
+     *
+     * \returns nothing, or for factors, with the state unchanged, the error of a particle whose propagation failed, the
+     *          first's under Sequential
      */
     template <typename P, typename G, typename Derived, typename Propagate, typename... Inputs>
-    void
-    moveParticles(P && policy, G & rng, Derived const & noise, Propagate const & propagate, Inputs const &... inputs)
+    PropagationResult
+    moveParticles(
+        P && policy,
+        G & rng,
+        Derived const & processNoise,
+        Propagate const & propagate,
+        Inputs const &... inputs
+    )
     {
         using BlockSamples = SampleSet<typename StateType::SampledSpace, Scalar_>;
         using BlockNormals = SampleSet<DifferenceSpace<typename StateType::SampledSpace>, Scalar_>;
@@ -1833,20 +1865,32 @@ private:
         // The particles and their Gaussians change below, so a density of the state is stale.
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
-        auto const propagateGiven = wholePropagation(noise, propagate, inputs...);
-
-        m_moved.resize(std::size_t(sampledSize * drawn));
-        auto moved = Eigen::Map<BlockSamples>{m_moved.data(), sampledSize, drawn};
-        // How the rest depends on the block under a propagation's covariance: conditioned on the block's draw, or,
-        // with a static block known exactly, the rest's own block.
-        auto const conditioningOf = [&](auto const & cov) {
+        auto const noise = internal::wholeNoise<WholeGaussian>(processNoise);
+        // Factors are made in the order their conditioning reads, so that they are factored once.
+        auto const order = [&] {
             if constexpr (StaticBlock)
             {
-                return internal::restMarginal(split, cov);
+                return internal::StateOrder{};
             }
             else
             {
-                return internal::sampledConditioning(split, cov);
+                return WholeForm::orderOf(split);
+            }
+        }();
+        auto const propagateGiven = wholePropagation(noise, order, propagate, inputs...);
+
+        m_moved.resize(std::size_t(sampledSize * drawn));
+        auto moved = Eigen::Map<BlockSamples>{m_moved.data(), sampledSize, drawn};
+        // How the rest depends on the block under a propagation's covariance, as the form holds it: conditioned on the
+        // block's draw, or, with a static block known exactly, the rest's own block.
+        auto const conditioningOf = [&](auto const & propagated) {
+            if constexpr (StaticBlock)
+            {
+                return WholeForm::restOf(split, WholeForm::spreadOf(propagated));
+            }
+            else
+            {
+                return internal::conditionPropagated(split, propagated);
             }
         };
         // Writes particle i's rest mean given the propagation's whole mean, and its draw of the block.
@@ -1865,7 +1909,15 @@ private:
         };
         if constexpr (Shared)
         {
-            auto const conditioning = conditioningOf(propagateGiven(m_state.mostProbable()).covarianceLower());
+            auto const shared = propagateGiven(m_state.mostProbable());
+            if constexpr (Factors)
+            {
+                if (!shared)
+                {
+                    return std::unexpected{shared.error()};
+                }
+            }
+            auto const conditioning = conditioningOf(internal::heldValue(shared));
             auto means = conditionals.means();
             if constexpr (internal::isProcessStepValues<Propagate>)
             {
@@ -1913,17 +1965,28 @@ private:
                     place(i, conditioning, mean, means.col(i));
                 });
             }
-            conditionals.sharedCovariance() = conditioning.cov;
+            conditionals.sharedSpread() = conditioning.spread;
         }
         else
         {
-            auto const conditionOn = [&](Eigen::Index i, GaussianParams<Space_, Scalar_> const & propagated) {
+            // Factors are written to scratch, so that a particle that fails leaves the state as it was.
+            auto & conditioned = [&]() -> auto & {
+                if constexpr (Factors)
+                {
+                    return m_posterior;
+                }
+                else
+                {
+                    return conditionals;
+                }
+            }();
+            auto const conditionOn = [&](Eigen::Index i, auto const & propagated) {
                 auto mean =
                     internal::uninitialized<typename Moments<typename StateType::RestSpace, Scalar_>::VectorType>();
-                auto conditioning = conditioningOf(propagated.covarianceLower());
+                auto conditioning = conditioningOf(propagated);
                 place(i, conditioning, propagated.mean(), mean);
-                conditionals.conditional(i) =
-                    ConditionalType{split.restSpace(), std::move(mean), std::move(conditioning.cov)};
+                conditioned.conditional(i) =
+                    ConditionalType{split.restSpace(), std::move(mean), std::move(conditioning.spread)};
             };
             if constexpr (StagesPropagation<Propagate, Inputs...> && !std::is_same_v<Method_, methods::Linearized>)
             {
@@ -1965,7 +2028,7 @@ private:
                         conditionals.conditional(i),
                         inputs...
                     );
-                    propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
+                    propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise.covariance));
                     conditionOn(i, propagated);
                 });
             }
@@ -2007,9 +2070,29 @@ private:
                         m_state.space(),
                         conditional
                     );
-                    propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
+                    propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise.covariance));
                     conditionOn(i, propagated);
                 });
+            }
+            else if constexpr (Factors)
+            {
+                m_posterior.resizeLike(conditionals);
+                auto failure = internal::FirstError{};
+                internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+                    if (auto const propagated = propagateGiven(i); propagated)
+                    {
+                        conditionOn(i, *propagated);
+                    }
+                    else
+                    {
+                        failure.set(propagated.error());
+                    }
+                });
+                if (auto const result = failure.result(); !result)
+                {
+                    return result;
+                }
+                conditionals.swap(m_posterior);
             }
             else
             {
@@ -2022,33 +2105,28 @@ private:
         {
             m_state.m_particles.setStates(moved);
         }
+        return PropagationResult();
     }
 
     /** \returns a function of a particle's index that propagates the whole state given the
      * particle, by \a propagate (the whole state's step) with \a inputs and the process noise
-     * \a noise: \f$ F_r P_i F_r^T + Q \f$ under a cached transition without inputs, and a transform
-     * by the filter's method otherwise. Valid while its arguments and the state are.
+     * \a noise, as the form adds it: \f$ F_r P_i F_r^T + Q \f$ under a cached transition without inputs, and a
+     * transform by the filter's method otherwise, its factors in the order \a order. Valid while its arguments and the
+     * state are.
      */
-    template <typename Derived, typename Propagate, typename... Inputs>
+    template <typename Derived, typename Order, typename Propagate, typename... Inputs>
     [[nodiscard]] auto
-    wholePropagation(Derived const & noise, Propagate const & propagate, Inputs const &... inputs) const
+    wholePropagation(
+        Derived const & noise,
+        Order const & order,
+        Propagate const & propagate,
+        Inputs const &... inputs
+    ) const
     {
         using SampledVector = typename Moments<typename StateType::SampledSpace, Scalar_>::VectorType;
         using WholeMoments = Moments<Space_, Scalar_>;
-        using RestMoments = Moments<RestSpace, Scalar_>;
-        // The transition's columns for the rest, and their product with a rest covariance.
-        using RestColumns = internal::MatrixOf<
-            Scalar_,
-            WholeMoments::DifferenceDimensionAtCompileTime,
-            RestMoments::DifferenceDimensionAtCompileTime,
-            WholeMoments::MaxDifferenceDimensionAtCompileTime,
-            RestMoments::MaxDifferenceDimensionAtCompileTime>;
-        using RestCross = internal::MatrixOf<
-            Scalar_,
-            RestMoments::DifferenceDimensionAtCompileTime,
-            WholeMoments::DifferenceDimensionAtCompileTime,
-            RestMoments::MaxDifferenceDimensionAtCompileTime,
-            WholeMoments::MaxDifferenceDimensionAtCompileTime>;
+        // The transition's columns for the rest.
+        using RestColumns = internal::RestColumnsOf<WholeGaussian, RestGaussian>;
         constexpr bool cached = internal::cachesTransition<Model_> && sizeof...(Inputs) == 0;
         auto restColumns = [&] {
             if constexpr (cached)
@@ -2062,9 +2140,9 @@ private:
                 return internal::NoTransition{};
             }
         }();
-        return [this, &noise, &propagate, restColumns = std::move(restColumns), &... held = inputs](
+        return [this, &noise, order, &propagate, restColumns = std::move(restColumns), &... held = inputs](
                    Eigen::Index i
-               ) -> GaussianParams<Space_, Scalar_> {
+               ) -> typename RbForm::template OutcomeIn<Order> {
             auto const & space = m_state.space();
             auto const & split = m_state.m_split;
             SampledVector const sampled = m_state.particle(i);
@@ -2073,20 +2151,12 @@ private:
             {
                 typename WholeMoments::VectorType mean = propagate(split.assemble(conditional.mean(), sampled));
                 normalizeValues(space, mean);
-                // Only the stored lower triangle is guaranteed, so it is mirrored before the product.
-                RestCross const cross = internal::multiply(
-                    internal::symmetricFromLower<typename RestMoments::MatrixType>(conditional.covarianceLower()),
-                    restColumns.transpose()
-                );
-                typename WholeMoments::MatrixType cov = internal::multiply(restColumns, cross);
-                internal::symmetrize(cov);
-                cov += noise;
-                return {space, std::move(mean), std::move(cov)};
+                return RbForm::affineStep(space, std::move(mean), restColumns, conditional, noise, order);
             }
             else
             {
                 static_cast<void>(restColumns);
-                return propagateWhole(m_steps.method(), noise, propagate, sampled, conditional, held...);
+                return propagateWhole(m_steps.method(), noise, propagate, sampled, conditional, order, held...);
             }
         };
     }
@@ -2094,27 +2164,33 @@ private:
     /** \returns a function of a particle's index that gives the whole state propagated given the
      * particle, as wholePropagation() does; with SharedCovariance, with each particle's own mean and
      * the covariance of the heaviest particle's propagation, which every particle shares, as
-     * propagate() shares it.
+     * propagate() shares it; for factors, that propagation's error at every index if it failed. Factors are in the
+     * state's order, since a proposal updates the whole state.
      */
     template <typename Derived, typename Propagate, typename... Inputs>
     [[nodiscard]] auto
     priorsGiven(Derived const & noise, Propagate const & propagate, Inputs const &... inputs) const
     {
-        auto each = wholePropagation(noise, propagate, inputs...);
+        auto each = wholePropagation(noise, internal::StateOrder{}, propagate, inputs...);
         if constexpr (Shared)
         {
             using WholeMoments = Moments<Space_, Scalar_>;
-            typename WholeMoments::MatrixType shared = each(m_state.mostProbable()).covarianceLower();
-            return [this, &propagate, shared = std::move(shared), &... held = inputs](
-                       Eigen::Index i
-                   ) -> GaussianParams<Space_, Scalar_> {
+            Outcome shared = each(m_state.mostProbable());
+            return [this, &propagate, shared = std::move(shared), &... held = inputs](Eigen::Index i) -> Outcome {
+                if constexpr (Factors)
+                {
+                    if (!shared)
+                    {
+                        return std::unexpected{shared.error()};
+                    }
+                }
                 auto const & space = m_state.space();
                 typename WholeMoments::VectorType mean = propagate(
                     m_state.m_split.assemble(m_state.m_conditionals.mean(i), m_state.particle(i)),
                     held.mean()...
                 );
                 normalizeValues(space, mean);
-                return {space, std::move(mean), shared};
+                return WholeGaussian{space, std::move(mean), WholeForm::spreadOf(internal::heldValue(shared))};
             };
         }
         else
@@ -2340,7 +2416,8 @@ private:
         if constexpr (Auxiliary)
         {
             auto const looked = over([&](auto const & noise, auto const & propagate, auto const &... in) {
-                return lookAhead(policy, measurement, priorsGiven(noise, propagate, in...));
+                auto const wholeNoise = internal::wholeNoise<WholeGaussian>(noise);
+                return lookAhead(policy, measurement, priorsGiven(wholeNoise, propagate, in...));
             });
             if (!looked)
             {
@@ -2373,12 +2450,13 @@ private:
             else
             {
                 return over([&](auto const & noise, auto const & propagate, auto const &... in) {
+                    auto const wholeNoise = internal::wholeNoise<WholeGaussian>(noise);
                     return proposeParticles<Guided>(
                         policy,
                         rng,
                         measurement,
                         divide,
-                        priorsGiven(noise, propagate, in...)
+                        priorsGiven(wholeNoise, propagate, in...)
                     );
                 });
             }
@@ -2424,26 +2502,34 @@ private:
         auto const zero = SampledDifference::Zero(split.sampledDifferenceRows().size).eval();
         auto error = internal::FirstError{};
         internal::forEachIndex(policy, count, [&](Eigen::Index i) {
-            auto const prior = priorOf(i);
-            auto const updated = Emrys::update(prior, measurement);
+            Outcome const outcome = priorOf(i);
+            if (!internal::holdsValue(outcome))
+            {
+                error.set(internal::errorOf(outcome));
+                return;
+            }
+            WholeGaussian const & prior = internal::heldValue(outcome);
+            auto const updated = RbForm::updated(prior, measurement);
             if (!updated)
             {
                 error.set(updated.error());
                 return;
             }
-            if (!internal::sampledLogDensity(split, prior.covarianceLower(), zero)
-                || !internal::sampledLogDensity(split, updated->branches.front().posterior.covarianceLower(), zero))
+            auto const hasDensity = [&](WholeGaussian const & whole) {
+                return RbForm::sampledMarginal(split, WholeForm::spreadOf(whole)).logDensity(zero).has_value();
+            };
+            if (!hasDensity(prior) || !hasDensity(updated->posterior))
             {
                 error.set(NumericError::NotPositiveDefinite);
                 return;
             }
-            lookAheads(i) = updated->logLikelihood();
+            lookAheads(i) = updated->logLikelihood;
         });
         return error.result();
     }
 
-    /** \returns the length of a particle's record: its propagation's mean and covariance, its
-     * proposal's, and its weight's factor
+    /** \returns the length of a particle's record: its propagation's mean and covariance, as the form packs it into a
+     * square matrix, its proposal's, and its weight's factor
      */
     [[nodiscard]] Eigen::Index
     recordStride() const
@@ -2454,22 +2540,25 @@ private:
     }
 
     /** Writes \a gaussian, over the whole state, to \a column from row \a at: its mean, then its
-     * covariance, column-major.
+     * covariance, as the form packs it into a square matrix, column-major.
      */
     template <typename Column>
     void
-    writeRecord(Column && column, Eigen::Index at, GaussianParams<Space_, Scalar_> const & gaussian) const
+    writeRecord(Column && column, Eigen::Index at, WholeGaussian const & gaussian) const
     {
         using Matrix = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
         Eigen::Index const values = valueDimension(m_state.space());
         Eigen::Index const differences = differenceDimension(m_state.space());
         column.segment(at, values) = gaussian.mean();
-        Eigen::Map<Matrix>{column.data() + at + values, differences, differences} = gaussian.covarianceLower();
+        RbForm::pack(
+            Eigen::Map<Matrix>{column.data() + at + values, differences, differences},
+            WholeForm::spreadOf(gaussian)
+        );
     }
 
     /** \returns the %Gaussian over the whole state that writeRecord() wrote to \a column at \a at */
     template <typename Column>
-    [[nodiscard]] GaussianParams<Space_, Scalar_>
+    [[nodiscard]] WholeGaussian
     readRecord(Column const & column, Eigen::Index at) const
     {
         using WholeMoments = Moments<Space_, Scalar_>;
@@ -2477,9 +2566,11 @@ private:
         Eigen::Index const values = valueDimension(m_state.space());
         Eigen::Index const differences = differenceDimension(m_state.space());
         typename WholeMoments::VectorType mean = column.segment(at, values);
-        typename WholeMoments::MatrixType cov =
-            Eigen::Map<Matrix const>{column.data() + at + values, differences, differences};
-        return {m_state.space(), std::move(mean), std::move(cov)};
+        return {
+            m_state.space(),
+            std::move(mean),
+            RbForm::unpacked(Eigen::Map<Matrix const>{column.data() + at + values, differences, differences})
+        };
     }
 
     /** Draws each particle's new value and conditions the rest on it into scratch, with \a priorOf(i)
@@ -2495,7 +2586,7 @@ private:
      * record are written to scratch; the state is not changed.
      *
      * \returns nothing, or NotPositiveDefinite if a marginal on the sampled block is not positive
-     * definite, or the error of a particle's update
+     * definite, or the error of a particle's update or, for factors, of its propagation
      */
     template <bool Guided, typename P, typename G, typename M, typename PriorOf>
     [[nodiscard]] std::expected<void, NumericError>
@@ -2508,14 +2599,12 @@ private:
     )
     {
         using SampledSpace = typename StateType::SampledSpace;
-        using SampledMoments = Moments<SampledSpace, Scalar_>;
         using BlockSamples = SampleSet<SampledSpace, Scalar_>;
         using BlockNormals = SampleSet<DifferenceSpace<SampledSpace>, Scalar_>;
         using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
         using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
         constexpr int SampledValues = valueDimensionAtCompileTime<SampledSpace>;
-        constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
         auto const & split = m_state.m_split;
         BlockRows const rows = split.sampledRows();
         BlockRows const differenceRows = split.sampledDifferenceRows();
@@ -2536,10 +2625,24 @@ private:
         auto record = Eigen::Map<Records>{m_record.data(), stride, count};
         m_posterior.resizeLike(m_state.m_conditionals);
         // With a shared covariance the rest is conditioned on every draw by one factorization.
+        auto const first = [&] {
+            if constexpr (Shared)
+            {
+                return priorOf(0);
+            }
+            else
+            {
+                return 0;
+            }
+        }();
+        if (!internal::holdsValue(first))
+        {
+            return std::unexpected{internal::errorOf(first)};
+        }
         auto const sharedConditioning = [&] {
             if constexpr (Shared)
             {
-                return internal::sampledConditioning(split, priorOf(0).covarianceLower());
+                return WholeForm::condition(split, WholeForm::spreadOf(internal::heldValue(first)));
             }
             else
             {
@@ -2548,7 +2651,13 @@ private:
         }();
         auto error = internal::FirstError{};
         internal::forEachIndex(policy, count, [&](Eigen::Index i) {
-            auto const prior = priorOf(i);
+            Outcome const outcome = priorOf(i);
+            if (!internal::holdsValue(outcome))
+            {
+                error.set(internal::errorOf(outcome));
+                return;
+            }
+            WholeGaussian const & prior = internal::heldValue(outcome);
             auto const ownConditioning = [&] {
                 if constexpr (Shared)
                 {
@@ -2556,7 +2665,7 @@ private:
                 }
                 else
                 {
-                    return internal::sampledConditioning(split, prior.covarianceLower());
+                    return WholeForm::condition(split, WholeForm::spreadOf(prior));
                 }
             }();
             auto const & conditioning = [&]() -> auto const & {
@@ -2572,28 +2681,16 @@ private:
             auto restMean = internal::uninitialized<RestVector>();
             if constexpr (Guided)
             {
-                auto const updated = Emrys::update(prior, measurement);
+                auto const updated = RbForm::updated(prior, measurement);
                 if (!updated)
                 {
                     error.set(updated.error());
                     return;
                 }
-                static_assert(
-                    std::remove_cvref_t<decltype(*updated)>::BranchCount == 1,
-                    "a Rao-Blackwellized particle filter's step() proposes by a measurement with noise of one "
-                    "component"
-                );
-                auto const & proposal = updated->branches.front().posterior;
-                lookAheads(i) = updated->logLikelihood();
-                using SampledMatrix = typename SampledMoments::MatrixType;
-                SampledMatrix const proposalCov = internal::blockOf<SampledRows, SampledRows>(
-                    proposal.covarianceLower(),
-                    differenceRows.start,
-                    differenceRows.start,
-                    differenceRows.size,
-                    differenceRows.size
-                );
-                auto const offset = internal::multiply(internal::defaultRoot(proposalCov), z.col(i)).eval();
+                auto const & proposal = updated->posterior;
+                lookAheads(i) = updated->logLikelihood;
+                auto const marginal = RbForm::sampledMarginal(split, WholeForm::spreadOf(proposal));
+                auto const offset = marginal.offsetOf(z.col(i));
                 moved.col(i) = Emrys::plus(
                     split.sampledSpace(),
                     internal::middleRowsOf<SampledValues>(proposal.mean(), rows.start, rows.size),
@@ -2605,8 +2702,8 @@ private:
                                              internal::middleRowsOf<SampledValues>(prior.mean(), rows.start, rows.size)
                 )
                                              .eval();
-                auto const logPrior = internal::sampledLogDensity(split, prior.covarianceLower(), priorOffset);
-                auto const logProposal = internal::sampledLogDensity(split, proposal.covarianceLower(), offset);
+                auto const logPrior = RbForm::sampledLogDensity(split, prior, conditioning, priorOffset);
+                auto const logProposal = marginal.logDensity(offset);
                 if (!logPrior || !logProposal)
                 {
                     error.set(NumericError::NotPositiveDefinite);
@@ -2634,12 +2731,13 @@ private:
             }
             else
             {
-                m_posterior.conditional(i) = ConditionalType{split.restSpace(), std::move(restMean), conditioning.cov};
+                m_posterior.conditional(i) =
+                    ConditionalType{split.restSpace(), std::move(restMean), conditioning.spread};
             }
         });
         if constexpr (Shared)
         {
-            m_posterior.sharedCovariance() = sharedConditioning.cov;
+            m_posterior.sharedSpread() = sharedConditioning.spread;
         }
         return error.result();
     }
@@ -2758,14 +2856,12 @@ private:
     moveByMetropolis(P & policy, M const & measurement, G & rng)
     {
         using SampledSpace = typename StateType::SampledSpace;
-        using SampledMoments = Moments<SampledSpace, Scalar_>;
         using BlockSamples = SampleSet<SampledSpace, Scalar_>;
         using BlockNormals = SampleSet<DifferenceSpace<SampledSpace>, Scalar_>;
         using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
         using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
         constexpr int SampledValues = valueDimensionAtCompileTime<SampledSpace>;
-        constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
         EMRYS_FILTER_ASSERT(m_recorded && "a Metropolis move follows the step() or auxiliaryStep() of its measurement");
         followResampling();
         auto const & split = m_state.m_split;
@@ -2800,7 +2896,7 @@ private:
         auto const sharedConditioning = [&] {
             if constexpr (Shared)
             {
-                return internal::sampledConditioning(split, readRecord(record.col(0), 0).covarianceLower());
+                return WholeForm::condition(split, WholeForm::spreadOf(readRecord(record.col(0), 0)));
             }
             else
             {
@@ -2817,7 +2913,7 @@ private:
                 }
                 else
                 {
-                    return internal::sampledConditioning(split, prior.covarianceLower());
+                    return WholeForm::condition(split, WholeForm::spreadOf(prior));
                 }
             }();
             auto const & conditioning = [&]() -> auto const & {
@@ -2830,15 +2926,8 @@ private:
                     return ownConditioning;
                 }
             }();
-            using SampledMatrix = typename SampledMoments::MatrixType;
-            SampledMatrix const proposalCov = internal::blockOf<SampledRows, SampledRows>(
-                proposal.covarianceLower(),
-                differenceRows.start,
-                differenceRows.start,
-                differenceRows.size,
-                differenceRows.size
-            );
-            auto const offset = internal::multiply(internal::defaultRoot(proposalCov), z.col(j)).eval();
+            auto const marginal = RbForm::sampledMarginal(split, WholeForm::spreadOf(proposal));
+            auto const offset = marginal.offsetOf(z.col(j));
             moved.col(j) = Emrys::plus(
                 split.sampledSpace(),
                 internal::middleRowsOf<SampledValues>(proposal.mean(), rows.start, rows.size),
@@ -2850,8 +2939,8 @@ private:
                                          internal::middleRowsOf<SampledValues>(prior.mean(), rows.start, rows.size)
             )
                                          .eval();
-            auto const logPrior = internal::sampledLogDensity(split, prior.covarianceLower(), priorOffset);
-            auto const logProposal = internal::sampledLogDensity(split, proposal.covarianceLower(), offset);
+            auto const logPrior = RbForm::sampledLogDensity(split, prior, conditioning, priorOffset);
+            auto const logProposal = marginal.logDensity(offset);
             // Not reached unless the step failed: it factored the same covariances.
             ratios(j) = logPrior && logProposal ? *logPrior - *logProposal : -Eigen::NumTraits<Scalar_>::infinity();
             RestVector restMean = Emrys::plus(
@@ -2865,12 +2954,13 @@ private:
             }
             else
             {
-                m_posterior.conditional(j) = ConditionalType{split.restSpace(), std::move(restMean), conditioning.cov};
+                m_posterior.conditional(j) =
+                    ConditionalType{split.restSpace(), std::move(restMean), conditioning.spread};
             }
         });
         if constexpr (Shared)
         {
-            m_posterior.sharedCovariance() = sharedConditioning.cov;
+            m_posterior.sharedSpread() = sharedConditioning.spread;
         }
         // The candidates and their Gaussians take the particles' place; the particles' Gaussians
         // wait in the posterior store.
@@ -3078,13 +3168,21 @@ private:
         auto const & space = m_state.space();
         auto const carrying = internal::carriedAfter(space, carried...);
         using CarryingSpace = std::remove_cvref_t<decltype(carrying)>;
+        // The particles' form of the Gaussian over the rest with the inputs appended.
+        using CarryingRest = typename internal::BlockSplit<CarryingSpace, Path_>::RestSpace;
+        using CarryingGaussian = internal::FormOver<RestGaussian, CarryingRest>;
+        using CarryingForm = internal::RbForm<CarryingGaussian>;
+        using CarryingComponent = Density<CarryingGaussian>;
         // A filter that steps holds no static block, so its particles share one kernel.
-        using CarryingState =
-            ParticleGaussianParams<CarryingSpace, Path_, Covariance_, SharedKernel, Scalar_, Allocator_>;
-        using CarryingRest = typename CarryingState::RestSpace;
+        using CarryingState = ParticleGaussianParams<
+            CarryingSpace,
+            Path_,
+            Covariance_,
+            SharedKernel,
+            Scalar_,
+            Allocator_,
+            CarryingComponent>;
         using CarryingVector = typename Moments<CarryingRest, Scalar_>::VectorType;
-        using CarryingMatrix = typename Moments<CarryingRest, Scalar_>::MatrixType;
-        using RestMatrix = typename Moments<RestSpace, Scalar_>::MatrixType;
         auto const carryingRest = internal::BlockSplit<CarryingSpace, Path_>{carrying}.restSpace();
         Eigen::Index const restRows = valueDimension(m_state.restSpace());
         Eigen::Index const restDifferences = differenceDimension(m_state.restSpace());
@@ -3093,7 +3191,7 @@ private:
         // The inputs follow the rest's blocks in the rest of the state with them appended.
         auto inputMeans = internal::uninitialized<CarryingVector>();
         inputMeans.resize(carryingRows);
-        CarryingMatrix inputCovariance = CarryingMatrix::Zero(carryingDifferences, carryingDifferences);
+        auto inputSpread = CarryingForm::zeroSpread(carryingDifferences);
         {
             Eigen::Index value = restRows;
             Eigen::Index difference = restDifferences;
@@ -3103,22 +3201,22 @@ private:
                 Eigen::Index const values = input.valueDimension();
                 Eigen::Index const differences = input.differenceDimension();
                 inputMeans.segment(value, values) = input.mean();
-                inputCovariance.block(difference, difference, differences, differences) =
-                    internal::symmetricFromLower<InputMatrix>(covarianceLowerOf(input));
+                InputMatrix const covariance = internal::symmetricFromLower<InputMatrix>(covarianceLowerOf(input));
+                CarryingForm::place(inputSpread, difference, CarryingForm::spreadOfCovariance(covariance));
                 value += values;
                 difference += differences;
             };
             (place(carried), ...);
             EMRYS_FILTER_ASSERT(value == carryingRows && difference == carryingDifferences);
         }
-        // A particle's %Gaussian over the rest with the inputs appended, from its mean and covariance there.
-        auto const appended = [&](auto const & mean, auto const & covarianceLower) {
+        // A particle's %Gaussian over the rest with the inputs appended, from its mean there and its covariance or
+        // factors.
+        auto const appended = [&](auto const & mean, auto const & spread) {
             CarryingVector joint = inputMeans;
             joint.head(restRows) = mean;
-            CarryingMatrix cov = inputCovariance;
-            cov.topLeftCorner(restDifferences, restDifferences) =
-                internal::symmetricFromLower<RestMatrix>(covarianceLower);
-            return std::pair{std::move(joint), std::move(cov)};
+            auto jointSpread = inputSpread;
+            CarryingForm::place(jointSpread, 0, spread);
+            return std::pair{std::move(joint), std::move(jointSpread)};
         };
         auto carryingState = [&] {
             if constexpr (Shared)
@@ -3128,16 +3226,16 @@ private:
                 Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic> means(carryingRows, count);
                 means.topRows(restRows) = conditionals.means();
                 means.bottomRows(carryingRows - restRows).colwise() = inputMeans.tail(carryingRows - restRows);
-                CarryingMatrix const cov =
-                    appended(conditionals.means().col(0), conditionals.sharedCovariance()).second;
-                return CarryingState{carrying, m_state.m_particles, means, cov};
+                auto const spread = appended(conditionals.means().col(0), conditionals.sharedSpread()).second;
+                return CarryingState{carrying, m_state.m_particles, means, spread};
             }
             else
             {
                 auto const conditionalOf = [&](Eigen::Index i) {
                     auto const & conditional = m_state.m_conditionals.conditional(i);
-                    auto [mean, cov] = appended(conditional.mean(), conditional.covarianceLower());
-                    return typename CarryingState::ConditionalType{carryingRest, std::move(mean), std::move(cov)};
+                    auto [mean, spread] =
+                        appended(conditional.mean(), internal::PointForm<RestGaussian>::spreadOf(conditional));
+                    return typename CarryingState::ConditionalType{carryingRest, std::move(mean), std::move(spread)};
                 };
                 auto state = CarryingState{carrying, m_state.m_particles, conditionalOf(0)};
                 for (Eigen::Index i = 1; i < state.size(); ++i)
@@ -3193,7 +3291,9 @@ private:
                     SharedKernel,
                     Method_,
                     Scalar_,
-                    Allocator_>{
+                    Allocator_,
+                    Emrys::upkeep::None,
+                    CarryingComponent>{
                     Stepped{
                         internal::GivenNoise{},
                         std::move(carryingModel),
@@ -3235,7 +3335,9 @@ private:
                     SharedKernel,
                     Method,
                     Scalar_,
-                    Allocator_>{std::move(carryingModel), std::move(carryingState), m_steps.method()};
+                    Allocator_,
+                    Emrys::upkeep::None,
+                    CarryingComponent>{std::move(carryingModel), std::move(carryingState), m_steps.method()};
                 auto const stepped = std::apply(
                     [&](auto const &... known) {
                         return filter.step(std::forward<P>(policy), step, measurement, result, rng, known...);
@@ -3264,7 +3366,7 @@ private:
     takeCarried(CarryingState & carrying)
     {
         using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
-        using RestMatrix = typename Moments<RestSpace, Scalar_>::MatrixType;
+        using RestForm = internal::RbForm<RestGaussian>;
         Eigen::Index const restRows = valueDimension(m_state.restSpace());
         Eigen::Index const restDifferences = differenceDimension(m_state.restSpace());
         m_recorded = false;
@@ -3275,7 +3377,7 @@ private:
         if constexpr (Shared)
         {
             conditionals.means() = from.means().topRows(restRows);
-            conditionals.sharedCovariance() = from.sharedCovariance().topLeftCorner(restDifferences, restDifferences);
+            conditionals.sharedSpread() = RestForm::leading(from.sharedSpread(), restDifferences);
         }
         else
         {
@@ -3285,14 +3387,17 @@ private:
                 conditionals.conditional(i) = ConditionalType{
                     m_state.restSpace(),
                     RestVector{joint.mean().head(restRows)},
-                    RestMatrix{joint.covarianceLower().topLeftCorner(restDifferences, restDifferences)}
+                    RestForm::leading(
+                        internal::PointForm<std::remove_cvref_t<decltype(joint)>>::spreadOf(joint),
+                        restDifferences
+                    )
                 };
             }
         }
     }
 
     /** A filter over the state with a step's carried inputs appended reads and takes its state from here. */
-    template <Space, typename, typename, typename, typename, typename, RealScalar, typename, typename>
+    template <Space, typename, typename, typename, typename, typename, RealScalar, typename, typename, typename>
     friend class RbParticleFilter;
 
     /** The particles' steps: the model and the method, or under a switching model the IMM
@@ -3300,7 +3405,7 @@ private:
      */
     using StepsType = std::conditional_t<
         Switching,
-        ImmRecursion<Gaussian<RestSpace, Scalar_>, Model_, Method_, Allocator_>,
+        ImmRecursion<Density<RestGaussian>, Model_, Method_, Allocator_>,
         internal::PointSteps<Model_, Method_>>;
 
     StepsType m_steps;  ///< the process model over the whole state and the propagation method
@@ -3332,8 +3437,8 @@ private:
 
 /// \cond DEDUCTION_GUIDES
 // One guide with a defaulted method rather than one per arity, its parameters in the class's
-// order: otherwise MSVC deduces the scalar as the method. The state's component follows from the
-// model, so it is not carried over.
+// order: otherwise MSVC deduces the scalar as the method. The state's component is carried
+// over, which names the form the particles hold.
 template <
     typename Space,
     typename Path,
@@ -3358,7 +3463,9 @@ RbParticleFilter(
         Kernels,
         Method,
         Scalar,
-        Allocator>;
+        Allocator,
+        upkeep::None,
+        Component>;
 
 template <
     typename Space,
@@ -3386,7 +3493,9 @@ RbParticleFilter(
         Kernels,
         Method,
         Scalar,
-        Allocator>;
+        Allocator,
+        upkeep::None,
+        Component>;
 
 template <
     typename Space,
@@ -3409,7 +3518,8 @@ RbParticleFilter(Model, ParticleGaussianParams<Space, Path, Covariance, Kernels,
         DefaultMethodFor<Model>,
         Scalar,
         Allocator,
-        U>;
+        U,
+        Component>;
 
 template <
     typename Space,
@@ -3438,7 +3548,8 @@ RbParticleFilter(
         DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
         Scalar,
         Allocator,
-        U>;
+        U,
+        Component>;
 
 template <
     typename Space,
@@ -3466,7 +3577,8 @@ RbParticleFilter(
         Method,
         Scalar,
         Allocator,
-        U>;
+        U,
+        Component>;
 template <
     typename Space,
     typename Path,
@@ -3496,7 +3608,8 @@ RbParticleFilter(
         Method,
         Scalar,
         Allocator,
-        U>;
+        U,
+        Component>;
 
 /// \endcond
 
@@ -3520,12 +3633,22 @@ template <
     typename Method_,
     typename Scalar_,
     typename Allocator_,
-    typename Upkeep_>
+    typename Upkeep_,
+    typename Component_>
 void
 describe(
     std::ostream & stream,
-    RbParticleFilter<Space_, Path_, Model_, Covariance_, Kernels_, Method_, Scalar_, Allocator_, Upkeep_> const &
-        filter,
+    RbParticleFilter<
+        Space_,
+        Path_,
+        Model_,
+        Covariance_,
+        Kernels_,
+        Method_,
+        Scalar_,
+        Allocator_,
+        Upkeep_,
+        Component_> const & filter,
     Indent indent
 )
 {

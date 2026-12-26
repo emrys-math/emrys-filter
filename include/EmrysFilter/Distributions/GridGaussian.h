@@ -47,7 +47,13 @@
 namespace Emrys
 {
 
-template <typename Grid_, typename Model_, typename Covariance_, typename Method_, typename Upkeep_>
+template <
+    typename Grid_,
+    typename Model_,
+    typename Covariance_,
+    typename Method_,
+    typename Upkeep_,
+    typename Component_>
 class RbPointMassFilter;
 
 namespace internal
@@ -983,7 +989,7 @@ private:
  * \tparam Grid_        the grid (see PointGrid)
  * \tparam Covariance_  SharedCovariance or PerPointCovariance
  * \tparam Component_   each cell's distribution over the grid's RestSpace: a Gaussian, by default,
- *                     or a HybridGaussian
+ *                     a SqrtGaussian, a UdGaussian, or a Hybrid of one of them
  */
 template <
     typename Grid_,
@@ -998,11 +1004,10 @@ class GridGaussianParams
     static constexpr bool IsHybrid = internal::isGaussianHybrid<Params<Component_>>;
 
     static_assert(
-        std::is_same_v<
-            Params<Component_>,
-            GaussianParams<typename Params<Component_>::SpaceType, typename Params<Component_>::Scalar>>
-            || IsHybrid,
-        "a cell holds a Gaussian or a hybrid of Gaussians"
+        internal::PointGaussian<Params<Component_>> || IsHybrid,
+        "a cell holds a Gaussian or a hybrid of Gaussians, in the covariance, square-root, or U-D form; an information "
+        "form with no information gives no likelihood to weight a cell by and has no collapse (decisions.md "
+        "[rao-blackwellized-core])"
     );
     static_assert(
         std::is_same_v<typename Params<Component_>::SpaceType, typename Grid_::RestSpace>
@@ -1279,8 +1284,10 @@ public:
         return internal::summedModes(m_conditionals, logWeights());
     }
 
-    /** \returns the covariance every cell shares */
-    [[nodiscard]] typename Moments<RestSpace, Scalar>::MatrixType const &
+    /** \returns the covariance every cell shares: the one stored, or, from a square-root or U-D form, the one its
+     * factors form, computed here
+     */
+    [[nodiscard]] decltype(auto)
     sharedCovariance() const
         requires Shared
     {
@@ -1363,7 +1370,7 @@ public:
 private:
 
     /** The filter reweights and replaces the Gaussians. */
-    template <typename, typename, typename, typename, typename>
+    template <typename, typename, typename, typename, typename, typename>
     friend class RbPointMassFilter;
 
     friend DensityType;  ///< the density reads the collapse
@@ -1686,6 +1693,11 @@ private:
 };
 
 /// \cond DEDUCTION_GUIDES
+// A conditional names the component by its density: a Gaussian in any form a cell may hold.
+template <typename Grid_, internal::PointGaussian Conditional_, typename Covariance_ = SharedCovariance>
+GridGaussianParams(Grid_, Conditional_, Covariance_ = {})
+    -> GridGaussianParams<Grid_, Covariance_, Density<Conditional_>>;
+
 // A hybrid conditional names the component, and its cells have covariances of their own.
 template <typename Grid_, typename Component_, typename ModeSpace_, typename Allocator_>
 GridGaussianParams(Grid_, HybridParams<Component_, ModeSpace_, Allocator_>, PerPointCovariance = {})

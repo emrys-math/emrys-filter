@@ -1524,7 +1524,56 @@ constrainShared(
         means.col(i) = mean;
         return *factor;
     });
-    conditionals.sharedCovariance() = cov;
+    conditionals.sharedSpread() = cov;
+    return {};
+}
+
+/** constrainShared() of a store whose shared covariance is held as factors, in the square-root or U-D form: each
+ * point's %Gaussian is constrained as constrainPerPoint() constrains one, and since the update of the factors does not
+ * depend on the point's mean, every point that meets the constraint gives the same factors, which stay shared.
+ *
+ * \returns what constrainShared() returns
+ */
+template <typename Conditionals, typename Constraint, std::size_t Count, typename LogWeightOf, typename Reweight>
+[[nodiscard]] std::expected<void, NumericError>
+constrainSharedFactors(
+    Conditionals & conditionals,
+    Constraint const & constraint,
+    ConstraintBlocks<Count> const & blocks,
+    Eigen::Index count,
+    LogWeightOf const & logWeightOf,
+    Reweight const & reweight
+)
+{
+    using Scalar = typename Conditionals::Scalar;
+    using Form = PointForm<typename Conditionals::ConditionalType>;
+    Scalar const none = -Eigen::NumTraits<Scalar>::infinity();
+    auto spread = conditionals.sharedSpread();
+    auto kept = LogSumExp<Scalar>{};
+    for (Eigen::Index i = 0; i < count; ++i)
+    {
+        auto copy = conditionals.conditional(i);
+        if (auto const factor = constrainElementAt(copy, constraint, blocks))
+        {
+            kept.add(Scalar(logWeightOf(i) + *factor));
+            spread = Form::spreadOf(copy);
+        }
+    }
+    if (!(kept.value() > none))
+    {
+        return std::unexpected{NumericError::ZeroSum};
+    }
+    reweight([&](Eigen::Index i) {
+        auto copy = conditionals.conditional(i);
+        auto const factor = constrainElementAt(copy, constraint, blocks);
+        if (!factor)
+        {
+            return none;
+        }
+        conditionals.means().col(i) = copy.mean();
+        return *factor;
+    });
+    conditionals.sharedSpread() = spread;
     return {};
 }
 
@@ -1565,7 +1614,14 @@ constrainRest(
             "SharedCovariance takes a constraint on the rest only where the rest has no reset; use "
             "PerPointCovariance (decisions.md [state-constraints])"
         );
-        return constrainShared(conditionals, constraint, blocks, count, logWeightOf, reweight);
+        if constexpr (RootPointGaussian<typename Conditionals::ConditionalType>)
+        {
+            return constrainSharedFactors(conditionals, constraint, blocks, count, logWeightOf, reweight);
+        }
+        else
+        {
+            return constrainShared(conditionals, constraint, blocks, count, logWeightOf, reweight);
+        }
     }
     else
     {
@@ -1603,7 +1659,7 @@ constrain(
     Constraint const & constraint
 )
 {
-    using State = ParticleGaussianParams<S, Path, Covariance, SharedKernel, Scalar, Allocator, Component>;
+    using PointsState = ParticleGaussianParams<S, Path, Covariance, SharedKernel, Scalar, Allocator, Component>;
     internal::checkConstraintSplit<Path, Constraint>();
     auto const blocks = internal::resolveConstraint(constraint, state.space());
     if constexpr (internal::constraintInSampled<Path, Constraint>)
@@ -1624,7 +1680,7 @@ constrain(
         auto const local = internal::blocksInRest(blocks, state.sampledRows(), state.sampledDifferenceRows());
         auto & particles = internal::ConstraintAccess::particles(state);
         auto & conditionals = internal::ConstraintAccess::conditionals(state);
-        return internal::constrainRest<std::is_same_v<Covariance, SharedCovariance>, typename State::RestSpace>(
+        return internal::constrainRest<std::is_same_v<Covariance, SharedCovariance>, typename PointsState::RestSpace>(
             conditionals,
             constraint,
             local,
@@ -1660,8 +1716,8 @@ template <typename Grid, typename Covariance, typename Component, typename Const
 [[nodiscard]] std::expected<void, NumericError>
 constrain(GridGaussianParams<Grid, Covariance, Component> & state, Constraint const & constraint)
 {
-    using State = GridGaussianParams<Grid, Covariance, Component>;
-    using Scalar = typename State::Scalar;
+    using PointsState = GridGaussianParams<Grid, Covariance, Component>;
+    using Scalar = typename PointsState::Scalar;
     using Path = typename Grid::PathType;
     Scalar const none = -Eigen::NumTraits<Scalar>::infinity();
     internal::checkConstraintSplit<Path, Constraint>();
@@ -1679,7 +1735,7 @@ constrain(GridGaussianParams<Grid, Covariance, Component> & state, Constraint co
                 "cannot move them; lay the grid with pointGrid() to constrain its centers (decisions.md "
                 "[state-constraints])"
             );
-            using SampledSpace = typename State::SampledSpace;
+            using SampledSpace = typename PointsState::SampledSpace;
             auto centers = ParticleSet<SampledSpace, SharedKernel, Scalar>{state.grid().sampledSpace()};
             for (Eigen::Index i = 0; i < state.size(); ++i)
             {
@@ -1734,7 +1790,7 @@ constrain(GridGaussianParams<Grid, Covariance, Component> & state, Constraint co
         auto const local = internal::blocksInRest(blocks, sampledValues, sampledDifferences);
         auto & conditionals = internal::ConstraintAccess::conditionals(state);
         auto const constrained =
-            internal::constrainRest<std::is_same_v<Covariance, SharedCovariance>, typename State::RestSpace>(
+            internal::constrainRest<std::is_same_v<Covariance, SharedCovariance>, typename PointsState::RestSpace>(
                 conditionals,
                 constraint,
                 local,

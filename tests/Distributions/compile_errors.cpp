@@ -806,7 +806,7 @@ conditionalNotAFactor()
 #if defined(GRID_GAUSSIAN_COMPONENT)  // static_assert: GridGaussian.h: a cell holds a Gaussian or a hybrid of
 using Cells = Emrys::PointGrid<State, Position, Emrys::Finite<4>>;
 [[maybe_unused]] constexpr auto size =
-    sizeof(Emrys::GridGaussianParams<Cells, Emrys::PerPointCovariance, Emrys::SqrtGaussian<typename Cells::RestSpace>>);
+    sizeof(Emrys::GridGaussianParams<Cells, Emrys::PerPointCovariance, Emrys::InfoGaussian<typename Cells::RestSpace>>);
 #endif
 
 #if defined(GRID_GAUSSIAN_COMPONENT_SPACE)  // static_assert: GridGaussian.h: a cell's distribution is over the grid's
@@ -885,7 +885,7 @@ using Rest = typename Emrys::ParticleGaussianParams<State, Position>::RestSpace;
                                               Emrys::SharedKernel,
                                               double,
                                               Emrys::DefaultAllocator,
-                                              Emrys::SqrtGaussian<Rest>>);
+                                              Emrys::InfoGaussian<Rest>>);
 #endif
 
 #if defined(PARTICLE_GAUSSIAN_COMPONENT_SPACE)  // static_assert: ParticleGaussian.h: a particle's distribution is over

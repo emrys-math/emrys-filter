@@ -53,7 +53,8 @@ template <
     typename Method_,
     RealScalar Scalar_,
     typename Allocator_,
-    typename Upkeep_>
+    typename Upkeep_,
+    typename Component_>
 class RbParticleFilter;
 
 namespace internal
@@ -223,8 +224,8 @@ private:
  *                     ParticleSet)
  * \tparam Scalar_      scalar type, \c double by default
  * \tparam Allocator_   allocator for the particles and Gaussians (see \ref Allocation)
- * \tparam Component_   each particle's distribution over the rest: a Gaussian, by default, or a
- *                     HybridGaussian, in \a Scalar_
+ * \tparam Component_   each particle's distribution over the rest: a Gaussian, by default, a
+ *                     SqrtGaussian, a UdGaussian, or a Hybrid of one of them, in \a Scalar_
  *
  * \sa class ParticleGaussian, RbParticleFilter, GridGaussianParams
  */
@@ -246,11 +247,11 @@ class ParticleGaussianParams
     static constexpr bool IsHybrid = internal::isGaussianHybrid<Params<Component_>>;
 
     static_assert(
-        std::is_same_v<
-            Params<Component_>,
-            GaussianParams<typename Params<Component_>::SpaceType, typename Params<Component_>::Scalar>>
-            || IsHybrid,
-        "a particle holds a Gaussian or a hybrid of Gaussians"
+        internal::PointGaussian<Params<Component_>> || IsHybrid,
+        "a particle holds a Gaussian or a hybrid of Gaussians, in the covariance, square-root, or U-D form; an "
+        "information "
+        "form with no information gives no likelihood to weight a particle by and has no collapse (decisions.md "
+        "[rao-blackwellized-core])"
     );
     static_assert(
         std::is_same_v<typename Params<Component_>::SpaceType, typename Split::RestSpace>
@@ -299,7 +300,8 @@ public:
     }
 
     /** \a particles of the block in \a space, particle \a i with the mean \a means.col(i) over the
-     * rest and the covariance \a cov, which the particles share or each start from. The means are
+     * rest and the covariance \a cov, which the particles share or each start from, as the form of their %Gaussian
+     * holds one: the covariance, its lower-triangular root, or its UdFactors. The means are
      * copied into the state's storage, so a map over a buffer of one's own passes them without
      * allocating.
      */
@@ -308,7 +310,7 @@ public:
         Space_ space,
         ParticlesType particles,
         Eigen::MatrixBase<MeansDerived> const & means,
-        typename Moments<RestSpace, Scalar_>::MatrixType const & cov,
+        internal::SpreadOf<typename internal::GaussianIn<ConditionalType>::type> const & cov,
         Covariance_ = {}
     )
         requires(!IsHybrid)
@@ -554,8 +556,10 @@ public:
         return internal::summedModes(m_conditionals, logWeights());
     }
 
-    /** \returns the covariance every particle's %Gaussian shares */
-    [[nodiscard]] typename Moments<RestSpace, Scalar_>::MatrixType const &
+    /** \returns the covariance every particle's %Gaussian shares: the one stored, or, from a square-root or U-D form,
+     * the one its factors form, computed here
+     */
+    [[nodiscard]] decltype(auto)
     sharedCovariance() const
         requires Shared
     {
@@ -723,7 +727,7 @@ public:
 private:
 
     /** The filter reweights and replaces the Gaussians. */
-    template <Space, typename, typename, typename, typename, typename, RealScalar, typename, typename>
+    template <Space, typename, typename, typename, typename, typename, RealScalar, typename, typename, typename>
     friend class RbParticleFilter;
 
     friend DensityType;  ///< the density reads the collapse
@@ -996,8 +1000,8 @@ private:
 
 /** \ingroup Distributions
  * \returns the ParticleGaussianParams with \a particles of the block named by the path \a P of a state
- * in \a space, each with \a conditional as its %Gaussian over the rest, its covariance shared or
- * per particle as \a Covariance says
+ * in \a space, each with \a conditional, a GaussianParams, a SqrtGaussianParams, or a UdGaussianParams, as its
+ * %Gaussian over the rest, its covariance shared or per particle as \a Covariance says
  */
 template <
     typename P,
@@ -1005,16 +1009,19 @@ template <
     typename Kernels,
     typename Scalar,
     typename Allocator,
+    internal::PointGaussian Conditional,
     typename Covariance = SharedCovariance>
+    requires std::same_as<typename Conditional::SpaceType, typename internal::BlockSplit<S, P>::RestSpace>
+          && std::same_as<typename Conditional::Scalar, Scalar>
 [[nodiscard]] auto
 particleGaussian(
     S space,
     ParticleSet<typename internal::BlockSplit<S, P>::SampledSpace, Kernels, Scalar, Allocator> particles,
-    GaussianParams<typename internal::BlockSplit<S, P>::RestSpace, Scalar> const & conditional,
+    Conditional const & conditional,
     Covariance covariance = {}
 )
 {
-    return ParticleGaussianParams<S, P, Covariance, Kernels, Scalar, Allocator>{
+    return ParticleGaussianParams<S, P, Covariance, Kernels, Scalar, Allocator, Density<Conditional>>{
         std::move(space),
         std::move(particles),
         conditional,
@@ -1056,35 +1063,39 @@ particleGaussian(
 /** \ingroup Distributions
  * \returns \a count equally weighted particles of the block named by the path \a P drawn from the
  * %Gaussian \a joint over the whole state with \a rng, each with the %Gaussian of the rest given its
- * value: the Rao-Blackwellized form of \a joint. Those Gaussians share one covariance, which a
+ * value: the Rao-Blackwellized form of \a joint. A \a joint in square-root or U-D form gives Gaussians in that form,
+ * conditioned with no covariance formed. Those Gaussians share one covariance, which a
  * PerPointCovariance state copies to each. The state allocates through \a allocator, and the draws are
  * written into its storage as they are made, so on a bounded space nothing is allocated elsewhere.
  */
 template <
     typename P,
     typename Covariance = SharedCovariance,
-    typename S,
-    typename Scalar,
+    internal::PointGaussian Joint,
     std::uniform_random_bit_generator G,
     typename Allocator = DefaultAllocator>
 [[nodiscard]] auto
 drawParticleGaussian(
-    GaussianParams<S, Scalar> const & joint,
+    Joint const & joint,
     Eigen::Index count,
     G & rng,
     Covariance = {},
     Allocator const & allocator = {}
 )
 {
-    using Result = ParticleGaussianParams<S, P, Covariance, SharedKernel, Scalar, Allocator>;
+    using S = typename Joint::SpaceType;
+    using Scalar = typename Joint::Scalar;
+    using Form = internal::PointForm<Joint>;
+    using RestForm = internal::FormOver<Joint, typename internal::BlockSplit<S, P>::RestSpace>;
+    using Result = ParticleGaussianParams<S, P, Covariance, SharedKernel, Scalar, Allocator, Density<RestForm>>;
     using ParticlesType = typename Result::ParticlesType;
     using Conditional = typename Result::ConditionalType;
     using RestVector = typename Conditional::VectorType;
     EMRYS_FILTER_ASSERT(count > 0 && "draw at least one particle");
     auto const split = internal::BlockSplit<S, P>{joint.space()};
-    auto const conditioning = internal::sampledConditioning(split, joint.covarianceLower());
+    auto const conditioning = Form::condition(split, Form::spreadOf(joint));
     auto conditionals = internal::ParticleGaussianAccess::ConditionalsOf<Result>{
-        Conditional{split.restSpace(), RestVector{joint.mean()(split.restIndices())}, conditioning.cov},
+        Conditional{split.restSpace(), RestVector{joint.mean()(split.restIndices())}, conditioning.spread},
         count,
         allocator
     };
