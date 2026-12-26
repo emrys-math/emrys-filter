@@ -18,6 +18,7 @@
 
 #include <Eigen/Cholesky>
 
+#include <EmrysFilter/Core/Cholesky.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Multiply.h>
@@ -28,6 +29,7 @@
 #include <EmrysFilter/Distributions/Component.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/Moments.h>
+#include <EmrysFilter/Distributions/Roots.h>
 #include <EmrysFilter/Distributions/Sampling.h>
 #include <EmrysFilter/Distributions/SqrtGaussian.h>
 #include <EmrysFilter/Distributions/Statistics.h>
@@ -52,6 +54,17 @@ struct SampledConditioning
     Factor factor;  ///< \f$ F \f$ with \f$ F F^T = P_{pp} \f$, for drawing the block
     Gain gain;      ///< \f$ G = P_{rp} P_{pp}^{+} \f$
     Spread spread;  ///< \f$ P_{rr} - G P_{pr} \f$, the rest's covariance given the block, as the form holds it
+};
+
+/** How a state's rest and its sampled block are drawn under a joint %Gaussian in which they are independent, as a step
+ * that moves each by itself leaves them: a factor of the block's covariance, which every point shares, and the rest's
+ * covariance, which the draw leaves as it is, with no gain.
+ */
+template <typename Factor, typename Spread>
+struct IndependentConditioning
+{
+    Factor const & factor;  ///< \f$ F \f$ with \f$ F F^T = P_{pp} \f$, for drawing the block; it outlives this
+    Spread spread;          ///< \f$ P_{rr} \f$, the rest's covariance
 };
 
 /** The rest's covariance of a joint %Gaussian whose sampled block is known exactly, as a static
@@ -229,7 +242,8 @@ private:
  * The conditional %Gaussian of internal::conditionMoments() with the block as the given
  * coordinates, factored so that the Rao-Blackwellized particle filter's propagation
  * (\ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)", §IV) can draw the block and
- * condition the rest on every particle with one factorization.
+ * condition the rest on every particle with one factorization, which gives both the block's
+ * factor, as defaultRoot() gives it, and the gain. A block that is not positive definite takes a second, a pivoted one.
  */
 template <typename Split, typename CovDerived>
 [[nodiscard]] auto
@@ -243,12 +257,19 @@ sampledConditioning(Split const & split, Eigen::MatrixBase<CovDerived> const & c
     SampledMatrix const sampled = blockOf<Types::P, Types::P>(cov, rows.start, rows.start, rows.size, rows.size);
     // Typed by the blocks' bounds: evaluating an indexed view would give an unbounded matrix.
     typename Types::SampledRest const sampledRest = cov(Eigen::seqN(rows.start, rows.size), rest);
+    auto const conditioningBy = [&](SampledMatrix factor, typename Types::Gain gain) {
+        RestMatrix restCov = cov(rest, rest);
+        restCov -= multiply(gain, sampledRest);
+        internal::symmetrize(restCov);
+        return SampledConditioning{std::move(factor), std::move(gain), std::move(restCov)};
+    };
+    auto const cholesky = CholeskyFactorization<SampledMatrix>{sampled};
+    if (cholesky.isPositiveDefinite())
+    {
+        return conditioningBy(cholesky.lower(), cholesky.template transposedSolve<typename Types::Gain>(sampledRest));
+    }
     auto const ldlt = Eigen::LDLT<SampledMatrix>{sampled};
-    auto gain = transposedSolve<typename Types::Gain>(ldlt, sampledRest);
-    RestMatrix restCov = cov(rest, rest);
-    restCov -= multiply(gain, sampledRest);
-    internal::symmetrize(restCov);
-    return SampledConditioning{defaultRoot(sampled), std::move(gain), std::move(restCov)};
+    return conditioningBy(pivotedRoot(ldlt), transposedSolve<typename Types::Gain>(ldlt, sampledRest));
 }
 
 /** \returns the RestMarginal of the joint covariance \a cov over the whole state, split by \a split:

@@ -8042,6 +8042,137 @@ inline constexpr bool isUnboundStep = false;
 template <typename Model_, typename Method_, typename Time_>
 inline constexpr bool isUnboundStep<UnboundFixedStep<Model_, Method_, Time_>>{true};
 
+namespace internal
+{
+
+/** \returns whether the block of the fixed-size \a Space that \a Path names lies within the one that \a Block names */
+template <typename Space, typename Path, typename Block>
+consteval bool
+pathWithin()
+{
+    constexpr ResolvedIndex rows = ResolvePath<Space, Path>::value;
+    constexpr ResolvedIndex block = ResolvePath<Space, Block>::value;
+    return rows.offset >= block.offset && rows.offset + rows.size <= block.offset + block.size;
+}
+
+/** \returns whether the block of the fixed-size \a Space that \a Path names has no coordinate in the one that \a Block
+ * names
+ */
+template <typename Space, typename Path, typename Block>
+consteval bool
+pathOutside()
+{
+    constexpr ResolvedIndex rows = ResolvePath<Space, Path>::value;
+    constexpr ResolvedIndex block = ResolvePath<Space, Block>::value;
+    return rows.offset + rows.size <= block.offset || rows.offset >= block.offset + block.size;
+}
+
+/** Whether \a Model, a part of a blockwise model or a model by itself, keeps the block of the fixed-size \a Space that
+ * \a Block names apart from the rest: it writes only outside the block, or it writes only within it and reads no block
+ * of the state outside it.
+ */
+template <typename Model, typename Space, typename Block>
+struct KeepsBlockApart
+{
+    /** \returns whether it does, as its types say: false for a whole-state model and for writes() that select
+     * repetitions
+     */
+    static consteval bool
+    value()
+    {
+        if constexpr (!requires { Model::template has<NamedArgumentKind::writes>; })
+        {
+            return false;
+        }
+        else if constexpr (writesWholeState<Model> || writesSelected<Model> || readsWholeState<Model>)
+        {
+            return false;
+        }
+        else
+        {
+            constexpr bool outside = []<typename... Paths>(TagPaths<Paths...> *) {
+                return (pathOutside<Space, Paths, Block>() && ... && true);
+            }(static_cast<WritePathsOf<Model> *>(nullptr));
+            constexpr bool within = []<typename... Paths>(TagPaths<Paths...> *) {
+                return (pathWithin<Space, Paths, Block>() && ... && true);
+            }(static_cast<WritePathsOf<Model> *>(nullptr));
+            return outside || (within && readsWithin());
+        }
+    }
+
+private:
+
+    /** \returns whether every block of the state that the model reads lies within the block; a name the state doesn't
+     * have is an input's
+     */
+    static consteval bool
+    readsWithin()
+    {
+        return []<typename... Items>(std::tuple<Items...> *) {
+            return (
+                []<typename First, typename... Rest>(TagPath<First, Rest...> *) {
+                    if constexpr (countTag<First, Space>() > 0)
+                    {
+                        return pathWithin<Space, TagPath<First, Rest...>, Block>();
+                    }
+                    else
+                    {
+                        return true;
+                    }
+                }(static_cast<typename Items::PathType *>(nullptr))
+                && ... && true
+            );
+        }(static_cast<typename ItemsOf<typename Model::template NamedArgumentType<NamedArgumentKind::reads>>::type *>(
+                   nullptr
+               ));
+    }
+};
+
+/// \cond INTERNAL_SPECIALIZATIONS
+/** A blockwise model does where every part does, since its noise is block-diagonal over the parts. */
+template <typename Space, typename Block, bool Borrows, typename... Models>
+struct KeepsBlockApart<BlockwiseOf<Borrows, Models...>, Space, Block>
+{
+    static consteval bool
+    value()
+    {
+        return (KeepsBlockApart<Models, Space, Block>::value() && ...);
+    }
+};
+
+/// \endcond
+
+/** \returns whether the types of the process model \a Model, or of the one a fixed-step model takes over its step, say
+ * that a step from a known value of the block of \a Space that \a Path names leaves the block independent of the rest
+ * of the state: the block's next value depends on nothing else in the state, and no noise is common to the two
+ * (KeepsBlockApart). The rest may depend on the block. The block's covariance after the step is then the noise's own.
+ * False where the types don't decide it, as for a resizable space, and where a frame couples the blocks: a part of a
+ * pose, or noise turned at the step's mean.
+ */
+template <typename Model, typename Space, typename Path>
+consteval bool
+stepsBlockAlone()
+{
+    if constexpr (isFixedStep<Model>)
+    {
+        return stepsBlockAlone<typename Model::ModelType, Space, Path>();
+    }
+    else if constexpr (Space::ValueDimensionStep != 0)
+    {
+        return false;
+    }
+    else if constexpr (!KeepsBlockApart<Model, Space, Path>::value())
+    {
+        return false;
+    }
+    else
+    {
+        return !touchesPoseParts<Model, Space>() && !turnsNoise<Model, Space>;
+    }
+}
+
+}  // namespace internal
+
 /** \ingroup Models
  * \brief One propagation step as a joint: the %Gaussian the step started from, the %Gaussian it
  * propagated, and the cross-covariance between them.

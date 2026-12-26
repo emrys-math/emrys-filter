@@ -478,6 +478,39 @@ struct Triangular
  */
 using Cholesky = Triangular<Eigen::Lower>;
 
+}  // namespace roots
+
+namespace internal
+{
+
+/** \returns the root \f$ \Pi^T L D^{1/2} \f$ of the matrix that \a ldlt, Eigen's pivoted factorization, holds, with a
+ * negative pivot taken as zero (roots::Pivoted)
+ */
+template <typename Matrix>
+[[nodiscard]] Matrix
+pivotedRoot(Eigen::LDLT<Matrix> const & ldlt)
+{
+    using Scalar = typename Matrix::Scalar;
+    auto const d = ldlt.vectorD().cwiseMax(Scalar(0)).cwiseSqrt().eval();
+    Matrix lowerD = ldlt.matrixL();
+    lowerD *= d.asDiagonal();
+    if constexpr (Matrix::SizeAtCompileTime == 1)
+    {
+        // One coordinate has no pivoting to undo. GCC at -O2 reads Eigen's in-place transposition of a 1x1
+        // matrix as indexing past it (-Warray-bounds).
+        return lowerD;
+    }
+    else
+    {
+        return ldlt.transpositionsP().transpose() * lowerD;
+    }
+}
+
+}  // namespace internal
+
+namespace roots
+{
+
 /** \ingroup Distributions
  * Pivoted axes: \f$ \Pi^T L D^{1/2} \f$ from Eigen's pivoted
  * [LDL decomposition](https://en.wikipedia.org/wiki/Cholesky_decomposition#LDL_decomposition)
@@ -516,21 +549,8 @@ struct Pivoted
         using Matrix = internal::SquareMatrixOf<Derived>;
         using Scalar = typename Matrix::Scalar;
         auto const ldlt = Eigen::LDLT<Matrix>{Matrix{cov}};
-        auto const pivots = ldlt.vectorD();
-        sink(ClampReport{(pivots.array() < Scalar(0)).count()});
-        auto const d = pivots.cwiseMax(Scalar(0)).cwiseSqrt().eval();
-        Matrix lowerD = ldlt.matrixL();
-        lowerD *= d.asDiagonal();
-        if constexpr (Matrix::SizeAtCompileTime == 1)
-        {
-            // One coordinate has no pivoting to undo. GCC at -O2 reads Eigen's in-place transposition of a 1x1
-            // matrix as indexing past it (-Warray-bounds).
-            return lowerD;
-        }
-        else
-        {
-            return ldlt.transpositionsP().transpose() * lowerD;
-        }
+        sink(ClampReport{(ldlt.vectorD().array() < Scalar(0)).count()});
+        return internal::pivotedRoot(ldlt);
     }
 };
 

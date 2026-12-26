@@ -293,6 +293,22 @@ class RbParticleFilter
      */
     static constexpr bool StaticBlock = !Switching && internal::leavesBlock<Model_, Space_, Path_>();
 
+    /** \returns whether a propagation given a particle leaves the sampled block independent of the rest, by the model's
+     * types (internal::stepsBlockAlone()), so that the rest is conditioned on no draw
+     */
+    [[nodiscard]] static consteval bool
+    stepsSampledAlone()
+    {
+        if constexpr (Switching || StaticBlock)
+        {
+            return false;
+        }
+        else
+        {
+            return internal::stepsBlockAlone<Model_, Space_, Path_>();
+        }
+    }
+
     static_assert(
         std::is_same_v<Kernels_, SharedKernel> || StaticBlock,
         "kernels per particle need a static block: a process model whose writes() name every block of the fixed-size "
@@ -1886,12 +1902,42 @@ private:
 
         m_moved.resize(std::size_t(sampledSize * drawn));
         auto moved = Eigen::Map<BlockSamples>{m_moved.data(), sampledSize, drawn};
+        // Where the model moves the block by itself, the block's covariance is the noise's at every particle, so it is
+        // factorized once, and the rest is conditioned on no draw. An uncertain input may enter both, and factors are
+        // conditioned with no factorization.
+        constexpr bool independent = stepsSampledAlone() && !Factors && sizeof...(Inputs) == 0;
+        [[maybe_unused]] auto const blockRoot = [&] {
+            if constexpr (independent)
+            {
+                using Types = internal::SplitMatrices<std::remove_cvref_t<decltype(split)>, Scalar_>;
+                using SampledMatrix = typename Types::SampledMatrix;
+                auto const rows = split.sampledDifferenceRows();
+                auto const dense =
+                    internal::denseCovariance<typename Moments<Space_, Scalar_>::MatrixType>(processNoise);
+                return internal::defaultRoot(
+                    SampledMatrix{
+                        internal::blockOf<Types::P, Types::P>(dense, rows.start, rows.start, rows.size, rows.size)
+                    }
+                );
+            }
+            else
+            {
+                return internal::NoCache{};
+            }
+        }();
         // How the rest depends on the block under a propagation's covariance, as the form holds it: conditioned on the
-        // block's draw, or, with a static block known exactly, the rest's own block.
+        // block's draw, or, with a block independent of it or a static one known exactly, the rest's own block.
         auto const conditioningOf = [&](auto const & propagated) {
             if constexpr (StaticBlock)
             {
                 return WholeForm::restOf(split, WholeForm::spreadOf(propagated));
+            }
+            else if constexpr (independent)
+            {
+                auto rest = WholeForm::restOf(split, WholeForm::spreadOf(propagated));
+                return internal::IndependentConditioning<
+                    std::remove_cvref_t<decltype(blockRoot)>,
+                    decltype(rest.spread)>{blockRoot, std::move(rest.spread)};
             }
             else
             {

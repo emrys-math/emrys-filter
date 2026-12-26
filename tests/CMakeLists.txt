@@ -172,6 +172,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/particle_axes.cpp
     Filters/particle_proposals.cpp
     Filters/rb_point_mass_filter.cpp
+    Filters/rb_independent_blocks.cpp
     Filters/rb_static_block.cpp
     Filters/point_mass_filter.cpp
     Filters/grid_propagation.cpp

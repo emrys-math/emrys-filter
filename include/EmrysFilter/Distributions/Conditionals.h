@@ -1189,6 +1189,34 @@ drawSampledBlock(
     restMean = Emrys::plus(split.restSpace(), mean(split.restIndices()), multiply(conditioning.gain, offset));
 }
 
+/** As above where the sampled block and the rest are independent under the joint %Gaussian, whose mean's values are
+ * normalized: the rest's mean is its own, whatever the draw.
+ */
+template <
+    typename Split,
+    typename Factor,
+    typename Spread,
+    typename MeanDerived,
+    typename ZDerived,
+    typename SampledOut,
+    typename RestOut>
+void
+drawSampledBlock(
+    Split const & split,
+    IndependentConditioning<Factor, Spread> const & conditioning,
+    Eigen::MatrixBase<MeanDerived> const & mean,
+    Eigen::MatrixBase<ZDerived> const & z,
+    SampledOut && sampled,
+    RestOut && restMean
+)
+{
+    BlockRows const rows = split.sampledRows();
+    auto const offset = multiply(conditioning.factor, z).eval();
+    constexpr int SampledValues = valueDimensionAtCompileTime<typename Split::SampledSpace>;
+    sampled = Emrys::plus(split.sampledSpace(), middleRowsOf<SampledValues>(mean, rows.start, rows.size), offset);
+    restMean = mean(split.restIndices());
+}
+
 }  // namespace internal
 
 }  // namespace Emrys
