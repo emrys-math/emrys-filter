@@ -2968,6 +2968,10 @@ updateBranches(Prior const & prior, M const & measurement, GivenBlock<Space, P, 
  * conditioned on the measurement, so a later update treats it as independent again. This is
  * the update of a Rao-Blackwellized filter's conditional %Gaussian given its point.
  *
+ * The transform covers the whole rest and not only the blocks the model reads, and a sigma-point method spreads
+ * its points over all of it, so a model's affine() saves no evaluations here (decisions.md [affine-coordinates]).
+ * methods::iterated() is refused.
+ *
  * \code
  * // prior over Composite<Velocity, Bias>, given Position of Composite<Position, Velocity, Bias>
  * auto const updated = update(prior, observe(methods::unscented(), rangePlusBias, z), given<Position>(State{},

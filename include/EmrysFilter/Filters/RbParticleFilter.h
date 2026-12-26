@@ -156,7 +156,8 @@ private:
  *
  * With \a Covariance_ SharedCovariance, every particle's %Gaussian has the same covariance: one
  * transform, at the heaviest particle, serves every particle in propagate() and in update(), and
- * each particle costs a propagation or a measurement and a mean update. This is exact when the
+ * each particle costs a propagation or a measurement and a mean update, its mean moved by the model's function alone,
+ * without a sigma-point method's correction of the mean. This is exact when the
  * dynamics and the measurement are affine in the rest of the state with the same Jacobian at every
  * particle, as in the classic mixed linear/nonlinear model; the measurement may depend on the
  * sampled block arbitrarily. Its noise must be one %Gaussian. With PerPointCovariance, each particle
@@ -202,7 +203,10 @@ private:
  * step() propagates and updates in one call, drawing each particle's new value from the update by
  * the measurement of its propagation rather than from the propagation alone, as ParticleFilter's
  * step() draws from a proposal that uses the measurement; auxiliaryStep() is the auxiliary particle
- * filter's step, and metropolisMove() resample-move's move (decisions.md [particle-steps]).
+ * filter's step, and metropolisMove() resample-move's move (decisions.md [particle-steps]). Where the process noise
+ * on the sampled block is small and a measurement precise, propagate() and update() leave most of the weight on few
+ * particles at every step, and resampling makes many copies of them, whose spread can fall far below the error;
+ * step() draws the particles where the measurement puts them.
  *
  * The Rao-Blackwellized particle filter of \ref Doucet2000 "Doucet et al. (2000)" and the
  * marginalized particle filter of \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)",
@@ -212,7 +216,8 @@ private:
  * Its scratch (the draws, the posterior Gaussians, and the per-particle likelihoods) comes from
  * the state's allocator and is reused, so its steps allocate nothing once it has run one at a
  * steady number of particles (see \ref Allocation), except that an update of hybrid particles
- * allocates the IMM result it reuses from particle to particle, and that under a policy other than
+ * allocates the IMM result it reuses from particle to particle, that an update under mixture noise allocates each
+ * particle's branches, and that under a policy other than
  * Sequential each batch of hybrid particles allocates its own IMM scratch and result. The scratch of step(),
  * auxiliaryStep(), and metropolisMove(), with the record of a step, is grown by the first of them.
  *

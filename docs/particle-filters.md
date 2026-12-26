@@ -208,6 +208,8 @@ if (!density) {
 Emrys::GaussianParams<State> const estimate = density->collapsed();
 ```
 
+The Rao-Blackwellized filter has `step()` and `auxiliaryStep()` too, each particle's draw of the sampled block guided by the measurement. Use one where the sampled block has little process noise and the measurements are precise: `propagate()` and `update()` then leave few distinct particles after each resample, and their spread can be far smaller than the error. Roughening spreads the copies, but does not put them where the measurement is.
+
 `RbPointMassFilter` is the same split over the cells of a grid in place of particles, best for a block that does not move. An `RbParticleFilter` whose process model doesn't write the sampled block holds it static in the same way, with particles in place of cells. [filter-structure.md](filter-structure.md) says what the Rao-Blackwellized filters share with the others.
 
 ## Smoothing

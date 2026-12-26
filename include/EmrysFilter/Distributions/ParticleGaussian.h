@@ -207,7 +207,8 @@ private:
  * The particles are a ParticleSet over the block, read through particles(). Upkeep (see
  * \ref Upkeep) applies to the state as it does to a ParticleSet: resample() copies each
  * particle's %Gaussian along with it, so <tt>upkeep::whenEss(std::less{}, 0.5, upkeep::resample(rng))</tt> works
- * unchanged, and Roughen moves the particles while leaving their Gaussians alone.
+ * unchanged, and Roughen moves the particles while leaving their Gaussians alone, an approximation, since each was
+ * conditioned on the particle's value before the move.
  *
  * Build one with particleGaussian() from particles and a %Gaussian over the rest, or draw one from
  * a %Gaussian over the whole state with drawParticleGaussian(). Its collapse is its density's, the
@@ -449,7 +450,9 @@ public:
         return m_particles.state(i);
     }
 
-    /** \returns the particles' log-weights, not necessarily normalized */
+    /** \returns the particles' log-weights, not necessarily normalized: a view of the state's storage, not to be read
+     * after a step or an upkeep action
+     */
     [[nodiscard]] LogWeightsType
     logWeights() const
     {
@@ -897,7 +900,8 @@ private:
  *
  * ParticleGaussianParams::toDensity() makes one after checking the weights and factorizing each
  * particle's %Gaussian, or checking its hybrid, so the moments and the collapse below read a
- * distribution.
+ * distribution. It has no logDensity(), since a particle without a kernel is a point mass in the sampled block; the
+ * state's marginal() gives the distribution of blocks of the rest.
  *
  * \code
  * auto const density = filter.state().toDensity();

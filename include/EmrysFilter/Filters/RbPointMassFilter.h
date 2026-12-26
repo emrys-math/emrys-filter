@@ -277,7 +277,9 @@ private:
  *
  * With \a Covariance_ SharedCovariance, every cell has the same covariance: one transform, at the
  * most probable cell, gives the innovation covariance and gain for all of them, and each cell
- * costs an evaluation of the measurement function and a mean update. This is exact when the dynamics and
+ * costs an evaluation of the measurement function and a mean update. propagate() likewise takes the covariance from
+ * one propagation, at that cell, and moves every mean by the model's function alone, without a sigma-point method's
+ * correction of the mean. This is exact when the dynamics and
  * the measurement are affine in the rest of the state with the same Jacobian in every cell; the
  * measurement may depend on the sampled block arbitrarily. Its noise must be one %Gaussian. With
  * PerPointCovariance, each cell is its own Kalman filter, its measurement transformed and its
@@ -338,7 +340,8 @@ private:
  *
  * The state and the filter's scratch come from the grid's allocator (see \ref Allocation), and the
  * scratch is reused, so steps allocate nothing once one has run with as many live cells, except
- * that an update of hybrid cells allocates the IMM result it reuses from cell to cell, and that
+ * that an update of hybrid cells allocates the IMM result it reuses from cell to cell, that an update under mixture
+ * noise allocates each cell's branches, and that
  * under a policy other than Sequential each batch of hybrid cells allocates its own IMM scratch and result.
  *
  * \code

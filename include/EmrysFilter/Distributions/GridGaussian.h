@@ -218,7 +218,8 @@ using CellKernels = std::conditional_t<std::is_same_v<Cell, std::nullopt_t>, NoK
  *
  * The points are values at which the block is sampled, not random draws. A cell may also have a covariance about its
  * center, its kernel: with \a Kernels_ NoKernel, the default, none, making each cell a point mass. With SharedKernel
- * every cell has the same one, such as \f$ \mathrm{diag}(s^2 / 12) \f$ for a grid with spacing \f$ s \f$, given as a
+ * every cell has the same one, such as \f$ \mathrm{diag}(s^2 / 12) \f$ for a grid with spacing \f$ s \f$, the
+ * covariance of a uniform distribution over the cell, given as a
  * covariance, dense or diagonal, or by a Variance or a StandardDeviation, as
  * <tt>Variance{spacing.array().square() / 12}</tt>. With KernelPerCell, each cell has its own, as cells of different
  * sizes do (an irregular set of points, or a latitude-longitude grid). See RbPointMassFilter for what a cell's
@@ -1119,7 +1120,9 @@ public:
         return m_cells[std::size_t(i)];
     }
 
-    /** \returns the flat index of every live cell, in increasing order */
+    /** \returns the flat index of every live cell, in increasing order: a view of the state's storage, not to be read
+     * after a step or an upkeep action
+     */
     [[nodiscard]] std::span<Eigen::Index const>
     cells() const
     {
@@ -1145,7 +1148,9 @@ public:
         return m_grid.center(cell(i));
     }
 
-    /** \returns each live cell's log-probability, normalized */
+    /** \returns each live cell's log-probability, normalized: a view of the state's storage, not to be read after a
+     * step or an upkeep action
+     */
     [[nodiscard]] LogWeightsType
     logWeights() const
     {
@@ -1608,7 +1613,9 @@ private:
  * cells, or the hybrid of Gaussians in each cell.
  *
  * GridGaussianParams::toDensity() makes one after factorizing each cell's %Gaussian, or checking
- * each cell's hybrid, so the moments and the collapse below read a distribution.
+ * each cell's hybrid, so the moments and the collapse below read a distribution. It has no logDensity(), since a
+ * cell without a covariance about its center is a point mass in the sampled block; the state's marginal() gives the
+ * distribution of an axis of the grid or of blocks of the rest.
  *
  * \code
  * auto const density = filter.state().toDensity();
