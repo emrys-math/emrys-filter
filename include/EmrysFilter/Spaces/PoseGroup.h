@@ -8,9 +8,11 @@
  * \f$ SE_k(2) \f$. Read Reset.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -411,16 +413,8 @@ template <std::size_t Count>
 [[nodiscard]] consteval bool
 childrenFollowVectors(std::array<bool, Count> const & child)
 {
-    bool seen = false;
-    for (bool const c : child)
-    {
-        if (seen && !c)
-        {
-            return false;
-        }
-        seen = seen || c;
-    }
-    return true;
+    // Partitioned with every flag that is not a child first.
+    return std::ranges::is_partitioned(child, std::logical_not{});
 }
 
 }  // namespace internal
@@ -643,14 +637,7 @@ public:
     [[nodiscard]] static consteval bool
     hasChildren()
     {
-        for (bool const child : Children)
-        {
-            if (child)
-            {
-                return true;
-            }
-        }
-        return false;
+        return std::ranges::any_of(Children, std::identity{});
     }
 
     /** Writes \f$ x \boxplus d \f$ through \a out, column by column: \f$ x \cdot \mathrm{Exp}(d) \f$ in the local
@@ -1352,14 +1339,10 @@ consteval std::size_t
 blockHolding(std::tuple<Blocks...> *)
 {
     constexpr auto counts = std::array<int, sizeof...(Blocks)>{countTag<Tag, Blocks>()...};
-    for (std::size_t i = 0; i < counts.size(); ++i)
-    {
-        if (counts[i] > 0)
-        {
-            return i;
-        }
-    }
-    return sizeof...(Blocks);
+    auto const holding = std::ranges::find_if(counts, [](int n) {
+        return n > 0;
+    });
+    return std::size_t(holding - counts.begin());
 }
 
 /** The path of the tags in the tuple type \a Chain, or WholeSpace if it has none. */

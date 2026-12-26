@@ -7,6 +7,7 @@
  * Categorical.h is the distribution over them. Read \ref Distributions next.
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -948,12 +949,11 @@ namingOf(std::tuple<Values...> *, std::tuple<Paths...> *)
         (countLeaves(times, LeafRange{leafOfValuePath<Values, S>(), 1}), ...);
         (countLeaves(times, leafRangeOfPath<Paths, S>()), ...);
         constexpr auto named = namedLeaves<S>();
-        for (int const n : times)
+        if (std::ranges::any_of(times, [](int n) {
+                return n > 1;
+            }))
         {
-            if (n > 1)
-            {
-                return Naming::repeated;
-            }
+            return Naming::repeated;
         }
         for (std::size_t k = 0; k < times.size(); ++k)
         {
@@ -962,12 +962,9 @@ namingOf(std::tuple<Values...> *, std::tuple<Paths...> *)
                 return Naming::missingNamed;
             }
         }
-        for (int const n : times)
+        if (std::ranges::find(times, 0) != times.end())
         {
-            if (n == 0)
-            {
-                return Naming::missingUnnamed;
-            }
+            return Naming::missingUnnamed;
         }
         return Naming::complete;
     }

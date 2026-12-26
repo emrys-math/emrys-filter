@@ -7,6 +7,7 @@
  * a space's resizable blocks for SizedByLength, and visits each leaf block with forEachLeaf(). Read TagPath.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <limits>
@@ -79,12 +80,7 @@ class PartStorage : private StoredParts<decltype(std::tuple_cat(std::declval<Sto
     storedIndex(std::size_t i)
     {
         constexpr auto empty = std::array<bool, sizeof...(Parts)>{std::is_empty_v<Parts>...};
-        std::size_t result = 0;
-        for (std::size_t j = 0; j < i; ++j)
-        {
-            result += empty[j] ? 0u : 1u;
-        }
-        return result;
+        return std::size_t(std::count(empty.begin(), empty.begin() + std::ptrdiff_t(i), false));
     }
 
     /** \returns \a part in a one-element tuple if it has state, else an empty tuple */
@@ -192,14 +188,7 @@ class Composite : private internal::PartStorage<Blocks...>
     static consteval std::size_t
     firstResizable()
     {
-        for (std::size_t i = 0; i < BlockCount; ++i)
-        {
-            if (Resizable[i])
-            {
-                return i;
-            }
-        }
-        return BlockCount;
+        return std::size_t(std::ranges::find(Resizable, true) - Resizable.begin());
     }
 
 public:

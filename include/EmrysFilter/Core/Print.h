@@ -25,6 +25,7 @@
 
 #ifndef EMRYS_FILTER_NO_IO
 
+#    include <algorithm>
 #    include <expected>
 #    include <format>
 #    include <ostream>
@@ -254,11 +255,7 @@ struct std::formatter<T, char> : std::formatter<std::string_view, char>
     parse(ParseContext & context)
     {
         auto const begin = context.begin();
-        auto end = begin;
-        while (end != context.end() && *end != '}')
-        {
-            ++end;
-        }
+        auto const end = std::find(begin, context.end(), '}');
         auto const spec = std::string_view{begin, end};
         // The spec without a trailing type s, which is a string's default.
         auto const body = spec.ends_with('s') ? spec.substr(0, spec.size() - 1) : spec;

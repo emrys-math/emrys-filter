@@ -8,8 +8,10 @@
  * ProcessModel.h build their resolvers on it. Read MeasurementReads.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -1480,16 +1482,9 @@ protected:
             );
             using Tag = PathTag<typename Item<I>::PathType>;
             constexpr auto matches = []<std::size_t... J>(std::index_sequence<J...>) {
-                return std::array<bool, ArgumentCount + 1>{std::is_same_v<InputTag<Argument<J>>, Tag>..., false};
+                return std::array<bool, ArgumentCount>{std::is_same_v<InputTag<Argument<J>>, Tag>...};
             }(std::make_index_sequence<ArgumentCount>{});
-            for (std::size_t j = 0; j < ArgumentCount; ++j)
-            {
-                if (matches[j])
-                {
-                    return j;
-                }
-            }
-            return ArgumentCount;
+            return std::size_t(std::ranges::find(matches, true) - matches.begin());
         }
     }
 
@@ -1857,14 +1852,7 @@ public:
     [[nodiscard]] static consteval bool
     everyBlockSpread()
     {
-        for (bool const spread : spreadBlocks<Blocks>())
-        {
-            if (!spread)
-            {
-                return false;
-            }
-        }
-        return true;
+        return std::ranges::all_of(spreadBlocks<Blocks>(), std::identity{});
     }
 
     /** \returns which blocks of the function's input the model shares the Jacobian of, the same at

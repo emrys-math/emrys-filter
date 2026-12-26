@@ -6,6 +6,7 @@
  * the history records its state. Read ParticleFilter.h first, and CategoricalHistory.h next.
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <list>
 #include <optional>
@@ -444,10 +445,9 @@ public:
         }
         std::size_t const perStep = std::size_t(draws);
         m_uniforms.resize(perStep * (std::size_t(size()) + 1));
-        for (Scalar_ & u : m_uniforms)
-        {
-            u = internal::uniform01<Scalar_>(rng);
-        }
+        std::ranges::generate(m_uniforms, [&] {
+            return internal::uniform01<Scalar_>(rng);
+        });
         m_lineage.resize(perStep);
         auto const latestWeights = latest.logWeights();
         internal::forEachIndex(policy, draws, [&](Index s) {

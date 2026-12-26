@@ -7,8 +7,10 @@
  * Increments.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <iterator>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -35,13 +37,8 @@ inline constexpr std::size_t blockPosition = 0;
 /// \cond INTERNAL_SPECIALIZATIONS
 template <typename Name, typename... Blocks>
 inline constexpr std::size_t blockPosition<Name, std::tuple<Blocks...>> = [] {
-    constexpr std::array<bool, sizeof...(Blocks) + 1> same{std::is_same_v<Name, Blocks>..., true};
-    std::size_t k = 0;
-    while (!same[k])
-    {
-        ++k;
-    }
-    return k;
+    constexpr std::array<bool, sizeof...(Blocks)> same{std::is_same_v<Name, Blocks>...};
+    return std::size_t(std::ranges::find(same, true) - std::begin(same));
 }();
 
 /// \endcond

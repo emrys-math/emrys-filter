@@ -9,6 +9,7 @@
  * weighted() gives its output weights. Read docs/process-models.md, "Colored noise", for how to use them.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <tuple>
@@ -268,10 +269,9 @@ struct PieceParams<OuCascade<S, Bottom, UnplacedBlock<K>...>, Scalar>
     converted(std::array<S, std::size_t(Layers)> const & values)
     {
         auto result = std::array<Scalar, std::size_t(Layers)>{};
-        for (std::size_t k = 0; k < std::size_t(Layers); ++k)
-        {
-            result[k] = Scalar(values[k]);
-        }
+        std::ranges::transform(values, result.begin(), [](S const & value) {
+            return Scalar(value);
+        });
         return result;
     }
 

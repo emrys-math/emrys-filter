@@ -7,8 +7,11 @@
  * reset.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
+#include <iterator>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -54,14 +57,7 @@ inline constexpr bool RunsThroughRepeated = false;
 template <typename... Tags>
 inline constexpr bool RunsThroughRepeated<TagPath<Tags...>> = [] {
     constexpr bool repeated[] = {IsRepeated<Tags>...};
-    for (std::size_t i = 0; i + 1 < sizeof...(Tags); ++i)
-    {
-        if (repeated[i])
-        {
-            return true;
-        }
-    }
-    return false;
+    return std::any_of(std::begin(repeated), std::end(repeated) - 1, std::identity{});
 }();
 
 /// \endcond

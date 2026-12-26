@@ -223,10 +223,9 @@ template <std::floating_point Scalar, typename P, std::uniform_random_bit_genera
 uniforms01(P const & policy, std::size_t count, G & rng)
 {
     auto draws = scratchVector<Scalar>(policy, count);
-    for (Scalar & draw : draws)
-    {
-        draw = uniform01<Scalar>(rng);
-    }
+    std::ranges::generate(draws, [&] {
+        return uniform01<Scalar>(rng);
+    });
     return draws;
 }
 
@@ -553,10 +552,9 @@ struct Multinomial
     {
         EMRYS_FILTER_ASSERT(scratch.size() >= ancestors.size() && "the scratch must hold a draw per ancestor");
         auto const positions = scratch.first(ancestors.size());
-        for (auto & p : positions)
-        {
-            p = internal::uniform01<Scalar>(rng);
-        }
+        std::ranges::generate(positions, [&] {
+            return internal::uniform01<Scalar>(rng);
+        });
         std::ranges::sort(positions);
         internal::invertCumulative(weights, ancestors, [&](std::size_t j) {
             return positions[j];
@@ -760,10 +758,9 @@ struct Residual
             fractions[i] = expected - copies;
             // Converting a negative or NaN count to std::size_t is undefined, so it takes no copies.
             std::size_t const count = copies > Scalar(0) ? std::size_t(copies) : 0;
-            for (std::size_t k = 0; k < count && out < ancestors.size(); ++k)
-            {
-                ancestors[out++] = Eigen::Index(i);
-            }
+            std::size_t const taken = std::min(count, ancestors.size() - out);
+            std::ranges::fill_n(ancestors.begin() + std::ptrdiff_t(out), std::ptrdiff_t(taken), Eigen::Index(i));
+            out += taken;
         }
         if (out < ancestors.size())
         {
@@ -840,10 +837,12 @@ struct Residual
             Eigen::Index const size = Eigen::Index(ancestors.size());
             internal::forEachIndex(policy, count, [&](Eigen::Index i) {
                 Eigen::Index const begin = i == 0 ? 0 : ends[std::size_t(i - 1)];
-                for (Eigen::Index k = begin; k < std::min(ends[std::size_t(i)], size); ++k)
-                {
-                    ancestors[std::size_t(k)] = i;
-                }
+                // The parents past the last slot have no children there: fill_n() takes a negative count as none.
+                std::ranges::fill_n(
+                    ancestors.begin() + std::min(begin, size),
+                    std::min(ends[std::size_t(i)], size) - begin,
+                    i
+                );
             });
             std::size_t const out = std::size_t(std::min(ends.back(), size));
             if (out < ancestors.size())

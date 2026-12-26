@@ -9,6 +9,7 @@
  * Constraint.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -322,17 +323,10 @@ struct Select
     operator()(Branches && branches) const
     {
         EMRYS_FILTER_ASSERT(!std::ranges::empty(branches) && "an update has at least one branch");
-        auto const at = std::ranges::begin(branches);
-        std::ptrdiff_t const count = std::ptrdiff_t(std::ranges::size(branches));
-        std::ptrdiff_t best = 0;
-        for (std::ptrdiff_t i = 1; i < count; ++i)
-        {
-            if (at[i].logWeight > at[best].logWeight)
-            {
-                best = i;
-            }
-        }
-        return internal::forwardLike<Branches>(at[best].posterior);
+        auto const best = std::ranges::max_element(branches, [](auto const & a, auto const & b) {
+            return a.logWeight < b.logWeight;
+        });
+        return internal::forwardLike<Branches>((*best).posterior);
     }
 };
 
@@ -510,11 +504,9 @@ public:
         auto const at = std::ranges::begin(branches);
         std::size_t const count = std::size_t(std::ranges::size(branches));
         auto const limit = threshold<UpdateScalar>(at[0].innovation.differenceDimension());
-        std::size_t passed = 0;
-        for (auto const & branch : branches)
-        {
-            passed += branch.nis() <= limit ? 1u : 0u;
-        }
+        auto const passed = std::size_t(std::ranges::count_if(branches, [&](auto const & branch) {
+            return branch.nis() <= limit;
+        }));
         if (passed == 0)
         {
             return;

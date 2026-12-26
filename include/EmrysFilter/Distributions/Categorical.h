@@ -13,6 +13,7 @@
  * ContinuousTimeMarkovChain.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -801,12 +802,9 @@ public:
         auto total = LogSumExp<Scalar>{};
         for (Eigen::Index v = 0; v < params.cardinality(); ++v)
         {
-            bool matches = true;
-            for (auto const & location : locations)
-            {
-                matches = matches && location.matches(v);
-            }
-            if (matches)
+            if (std::ranges::all_of(locations, [&](auto const & location) {
+                    return location.matches(v);
+                }))
             {
                 total.add(params.m_logWeights(v));
             }
@@ -855,13 +853,7 @@ public:
     {
         ArrayType const & logWeights = source().m_logWeights;
         Eigen::Index best = 0;
-        for (Eigen::Index v = 1; v < logWeights.size(); ++v)
-        {
-            if (logWeights(v) > logWeights(best))
-            {
-                best = v;
-            }
-        }
+        static_cast<void>(internal::maxCoeffAndIndex(logWeights, best));
         return best;
     }
 

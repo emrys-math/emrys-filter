@@ -9,6 +9,7 @@
  * its space. Read MeasurementModel.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -479,13 +480,8 @@ template <typename T, typename... Ts>
 [[nodiscard]] consteval std::size_t
 typePosition()
 {
-    constexpr std::array<bool, sizeof...(Ts) + 1> same{std::is_same_v<Ts, T>..., true};
-    std::size_t i = 0;
-    while (!same[i])
-    {
-        ++i;
-    }
-    return i;
+    constexpr std::array<bool, sizeof...(Ts)> same{std::is_same_v<Ts, T>...};
+    return std::size_t(std::ranges::find(same, true) - same.begin());
 }
 
 /** \returns whether no two of the items \a Items that name whole blocks name one path. Two items
@@ -2122,14 +2118,7 @@ struct NamedArgumentSet
     [[nodiscard]] static consteval std::size_t
     position(NamedArgumentKind kind)
     {
-        for (std::size_t i = 0; i < kinds.size(); ++i)
-        {
-            if (kinds[i] == kind)
-            {
-                return i;
-            }
-        }
-        return kinds.size();
+        return std::size_t(std::ranges::find(kinds, kind) - kinds.begin());
     }
 
     /** \returns whether every kind is given at most once */

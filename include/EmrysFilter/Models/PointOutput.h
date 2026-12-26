@@ -8,9 +8,11 @@
  * BatchedOutput (Batched.h).
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -152,13 +154,8 @@ private:
     void
     size(Out const & outSpace, Wanted const & wanted, Result & result) const
     {
-        bool any = false;
-        bool every = true;
-        for (bool const w : wanted)
-        {
-            any = any || w;
-            every = every && w;
-        }
+        bool const any = std::ranges::any_of(wanted, std::identity{});
+        bool const every = std::ranges::all_of(wanted, std::identity{});
         result.value.resize(valueDimension(outSpace));
         if (any && every)
         {
@@ -205,14 +202,7 @@ struct PointOutputAccess
     [[nodiscard]] static bool
     wantedAny(Y const & y)
     {
-        for (bool const w : y.m_wanted)
-        {
-            if (w)
-            {
-                return true;
-            }
-        }
-        return false;
+        return std::ranges::any_of(y.m_wanted, std::identity{});
     }
 
     /** \returns the Jacobian of \a y over its whole input */

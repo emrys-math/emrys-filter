@@ -10,6 +10,7 @@
  * repeated blocks. Selection.h gives idx() and block() a sequence or a list of repetitions. Read Subspace.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -1155,14 +1156,7 @@ consteval std::size_t
 repeatedTagPosition()
 {
     constexpr bool repeated[] = {IsRepeated<Tags>...};
-    for (std::size_t i = 0; i < sizeof...(Tags); ++i)
-    {
-        if (repeated[i])
-        {
-            return i;
-        }
-    }
-    return sizeof...(Tags);
+    return std::size_t(std::ranges::find(repeated, true) - std::begin(repeated));
 }
 
 /** withRepeatedSplit() for the tags \a Tuple, a tuple, whose tag at \a Position is the repeated block:

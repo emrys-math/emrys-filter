@@ -9,6 +9,7 @@
  * models is in ProcessModel.h. Read Measurement.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -188,13 +189,8 @@ template <typename Name, typename... Names>
 [[nodiscard]] consteval std::size_t
 nameIndex()
 {
-    constexpr std::array<bool, sizeof...(Names) + 1> same{std::is_same_v<Names, Name>..., true};
-    std::size_t i = 0;
-    while (!same[i])
-    {
-        ++i;
-    }
-    return i;
+    constexpr std::array<bool, sizeof...(Names)> same{std::is_same_v<Names, Name>...};
+    return std::size_t(std::ranges::find(same, true) - same.begin());
 }
 
 /** The block a model placed on the TagPath \a Prefix with the selection \a Selection is placed on,

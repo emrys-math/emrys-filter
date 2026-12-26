@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -128,18 +129,10 @@ template <typename Values>
 [[nodiscard]] consteval bool
 areConsecutive(Values const & values)
 {
-    if (values.size() == 0)
-    {
-        return false;
-    }
-    for (std::size_t i = 1; i < values.size(); ++i)
-    {
-        if (values[i] != values[0] + Eigen::Index(i))
-        {
-            return false;
-        }
-    }
-    return true;
+    auto const breaksRun = [](Eigen::Index a, Eigen::Index b) {
+        return b != a + 1;
+    };
+    return values.size() != 0 && std::ranges::adjacent_find(values, breaksRun) == values.end();
 }
 
 /** The index set of \a Values, an \c std::array of Eigen::Index known when the code is compiled: an IndexRun where
@@ -475,14 +468,7 @@ tagConditional(Space const & space, Condition condition)
     static_assert(
         withPathTags<GivenPath>([]<typename... Tags>() {
             constexpr std::array<bool, sizeof...(Tags)> repeated{IsRepeated<Tags>...};
-            for (std::size_t i = 0; i + 1 < repeated.size(); ++i)
-            {
-                if (repeated[i])
-                {
-                    return false;
-                }
-            }
-            return true;
+            return std::none_of(repeated.begin(), repeated.end() - 1, std::identity{});
         }),
         "conditional<Path>(values) of a block inside the repetitions of a repeated block would leave each repetition "
         "a part of its block; condition on whole repetitions with conditional<Path>(values, repetitions)"

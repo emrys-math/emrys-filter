@@ -14,8 +14,10 @@
  * propagation reads a model is internal::ResolvedProcess, built on ResolvedReads.h. Read Measurement.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -147,14 +149,9 @@ pathsPartition()
         );
     };
     (count(static_cast<Lists *>(nullptr)), ...);
-    for (int const owners : counts)
-    {
-        if (owners != 1)
-        {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::all_of(counts, [](int owners) {
+        return owners == 1;
+    });
 }
 
 /** \returns what the type \a Model, through its staticPartition() where it has one, says about
@@ -3782,13 +3779,8 @@ template <typename Items, typename Name>
 itemNamed()
 {
     return []<typename... Each>(std::tuple<Each...> *) {
-        constexpr std::array<bool, sizeof...(Each) + 1> same{std::is_same_v<typename Each::NameType, Name>..., true};
-        std::size_t i = 0;
-        while (!same[i])
-        {
-            ++i;
-        }
-        return i;
+        constexpr std::array<bool, sizeof...(Each)> same{std::is_same_v<typename Each::NameType, Name>...};
+        return std::size_t(std::ranges::find(same, true) - same.begin());
     }(static_cast<Items *>(nullptr));
 }
 
@@ -5291,13 +5283,9 @@ template <typename Space, bool TurnsPoses, bool Borrows, typename... Models>
 constantJacobianWrites(std::type_identity<BlockwiseOf<Borrows, Models...>>)
 {
     std::array<bool, (writeCount<Models> + ... + 0)> constant{};
-    std::size_t next = 0;
+    auto next = constant.begin();
     auto const append = [&](auto const & part) {
-        for (bool const each : part)
-        {
-            constant[next] = each;
-            ++next;
-        }
+        next = std::ranges::copy(part, next).out;
     };
     (append(constantJacobianWrites<Space, TurnsPoses>(std::type_identity<Models>{})), ...);
     return constant;
@@ -6232,14 +6220,7 @@ public:
     [[nodiscard]] static consteval bool
     hasConstantJacobianRows()
     {
-        for (bool const constant : constantWrites())
-        {
-            if (constant)
-            {
-                return true;
-            }
-        }
-        return false;
+        return std::ranges::any_of(constantWrites(), std::identity{});
     }
 
     /** \returns a vector over the state's differences in \a Scalar, one in each coordinate whose row of the
@@ -7907,13 +7888,8 @@ resolveDrawnProcess(Call const & call, Space const & space)
 /** The position of the linearizedAbout() reference among \a Args, or their count if there is none. */
 template <typename... Args>
 inline constexpr std::size_t referenceIndex = [] {
-    constexpr std::array<bool, sizeof...(Args) + 1> isReference{isLinearizedAbout<Args>..., true};
-    std::size_t i = 0;
-    while (!isReference[i])
-    {
-        ++i;
-    }
-    return i;
+    constexpr std::array<bool, sizeof...(Args)> isReference{isLinearizedAbout<Args>...};
+    return std::size_t(std::ranges::find(isReference, true) - isReference.begin());
 }();
 
 /** \returns \a f called with the linearizedAbout() reference among \a args, wherever it is, and the

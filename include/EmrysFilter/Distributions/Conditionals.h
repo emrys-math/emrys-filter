@@ -667,9 +667,9 @@ public:
         {
             m_scratch.erase(m_scratch.begin() + std::ptrdiff_t(from.size()), m_scratch.end());
         }
-        while (m_scratch.size() < from.size())
+        if (m_scratch.size() < from.size())
         {
-            m_scratch.push_back(m_conditionals.front());
+            m_scratch.insert(m_scratch.end(), from.size() - m_scratch.size(), m_conditionals.front());
         }
         if constexpr (isSequential<P>)
         {

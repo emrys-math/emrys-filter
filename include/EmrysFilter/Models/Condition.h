@@ -9,6 +9,7 @@
  * next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <expected>
@@ -413,14 +414,9 @@ keepConsideredReadCovariance(
 )
 {
     auto const isConsidered = [&](Eigen::Index row) {
-        for (BlockRows const block : considered)
-        {
-            if (row >= block.start && row < block.start + block.size)
-            {
-                return true;
-            }
-        }
-        return false;
+        return std::ranges::any_of(considered, [&](BlockRows const & block) {
+            return row >= block.start && row < block.start + block.size;
+        });
     };
     for (Eigen::Index i = 0; i < rows.size(); ++i)
     {

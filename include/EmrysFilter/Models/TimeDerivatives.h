@@ -9,10 +9,12 @@
  * next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -761,11 +763,7 @@ public:
         using T = typename X::Scalar;
         using Result = typename PointOutput<In, Out, T>::Result;
         using InputJacobian = DifferenceMatrix<In, In, T>;
-        bool any = false;
-        for (bool const w : wanted)
-        {
-            any = any || w;
-        }
+        bool const any = std::ranges::any_of(wanted, std::identity{});
         auto result = Result{};
         if (!any)
         {

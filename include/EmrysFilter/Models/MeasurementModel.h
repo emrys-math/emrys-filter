@@ -9,6 +9,7 @@
  * filter's update() takes. How an update reads one is in MeasurementReads.h. Read Measurement.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -552,12 +553,7 @@ repeatedColumnsSpace(Columns<Placed...> const & columns)
 {
     constexpr std::size_t first = [] {
         constexpr std::array<bool, sizeof...(Placed)> each{ColumnsOf<Placed>::Each...};
-        std::size_t k = 0;
-        while (!each[k])
-        {
-            ++k;
-        }
-        return k;
+        return std::size_t(std::ranges::find(each, true) - each.begin());
     }();
     using First = std::tuple_element_t<first, std::tuple<Placed...>>;
     using Path = AsTagPath<typename ColumnsOf<First>::Path>;
@@ -1539,14 +1535,7 @@ argumentOfKind(std::tuple<Args...> const & args, Default const & fallback)
     using Result = ArgumentOfKind<K, Default, Args...>;
     constexpr std::size_t position = [] {
         constexpr auto kinds = std::array<ArgumentKind, sizeof...(Args)>{argumentKind<Args>...};
-        for (std::size_t i = 0; i < kinds.size(); ++i)
-        {
-            if (kinds[i] == K)
-            {
-                return i;
-            }
-        }
-        return sizeof...(Args);
+        return std::size_t(std::ranges::find(kinds, K) - kinds.begin());
     }();
     if constexpr (position < sizeof...(Args))
     {

@@ -7,6 +7,7 @@
  * in `internal`. Read RbPointMassFilter.h and RbParticleFilter.h next.
  */
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -529,15 +530,10 @@ updateGivenEach(
             posterior.conditional(i) = conditionals.conditional(i);
             return;
         }
-        std::size_t best = 0;
-        for (std::size_t k = 1; k < measured.branches.size(); ++k)
-        {
-            if (measured.branches[k].logWeight > measured.branches[best].logWeight)
-            {
-                best = k;
-            }
-        }
-        result.nisData[std::size_t(i)] = measured.branches[best].nis();
+        auto const best = std::ranges::max_element(measured.branches, [](auto const & a, auto const & b) {
+            return a.logWeight < b.logWeight;
+        });
+        result.nisData[std::size_t(i)] = (*best).nis();
         // The point is weighted by the likelihood of the branches what it kept stands for.
         result.logLikelihoodData[std::size_t(i)] = measured.logLikelihood() + out.logWeight;
     });
@@ -669,15 +665,10 @@ updateHybridsGiven(
         Eigen::Index mode = 0;
         static_cast<void>(internal::maxCoeffAndIndex(hybrid.modes().logWeights(), mode));
         auto const & branches = oneResult.modes[std::size_t(mode)].branches;
-        std::size_t best = 0;
-        for (std::size_t k = 1; k < branches.size(); ++k)
-        {
-            if (branches[k].logWeight > branches[best].logWeight)
-            {
-                best = k;
-            }
-        }
-        likelihoods.nisData[std::size_t(i)] = branches[best].nis();
+        auto const best = std::ranges::max_element(branches, [](auto const & a, auto const & b) {
+            return a.logWeight < b.logWeight;
+        });
+        likelihoods.nisData[std::size_t(i)] = (*best).nis();
     }
     return {};
 }

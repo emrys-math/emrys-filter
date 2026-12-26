@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <iterator>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -619,14 +620,7 @@ struct TransformArgs
     /** Argument position of the input marked by withCross(), or \c count if none is. */
     static constexpr std::size_t crossPosition = [] {
         constexpr auto marked = std::array<bool, count>{ArgTraits<Args>::hasCross...};
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            if (marked[i])
-            {
-                return i;
-            }
-        }
-        return count;
+        return std::size_t(std::ranges::find(marked, true) - marked.begin());
     }();
 
     /** Argument position of the input a sigma-point method's axes spread: the one marked by withCross(), or the
@@ -637,14 +631,7 @@ struct TransformArgs
         {
             return crossPosition;
         }
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            if (uncertain[i])
-            {
-                return i;
-            }
-        }
-        return count;
+        return std::size_t(std::ranges::find(uncertain, true) - std::begin(uncertain));
     }();
 };
 

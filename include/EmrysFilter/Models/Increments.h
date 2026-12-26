@@ -10,8 +10,10 @@
  * Read ProcessModel.h next.
  */
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -154,11 +156,7 @@ public:
         auto const current = writtenValues(inSpace, outSpace, x);
         using Result = typename PointOutput<In, Out, T, Hessians>::Result;
         auto result = Result{Emrys::plus(outSpace, current, written.value), {}};
-        bool any = false;
-        for (bool const w : wanted)
-        {
-            any = any || w;
-        }
+        bool const any = std::ranges::any_of(wanted, std::identity{});
         if (any)
         {
             result.jacobian = std::move(written.jacobian);

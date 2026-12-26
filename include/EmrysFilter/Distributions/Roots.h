@@ -9,9 +9,12 @@
  * or a density can fail. Read Gaussian.h next.
  */
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <expected>
+#include <functional>
+#include <iterator>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -862,15 +865,8 @@ template <typename... Fallbacks>
 [[nodiscard]] consteval bool
 fallbacksReached()
 {
-    constexpr bool canFail[] = {entryCanFail<Fallbacks>()..., true};
-    for (std::size_t i = 0; i + 1 < sizeof...(Fallbacks); ++i)
-    {
-        if (!canFail[i])
-        {
-            return false;
-        }
-    }
-    return true;
+    constexpr bool canFail[] = {entryCanFail<Fallbacks>()...};
+    return std::all_of(std::begin(canFail), std::end(canFail) - 1, std::identity{});
 }
 
 /** \returns \a axes's root of \a cov, giving \a sink its report if \a axes takes a sink, and

@@ -3102,27 +3102,20 @@ using TransformInputTag = typename TransformInputTagOf<T>::type;
  */
 template <typename... Args>
 inline constexpr std::size_t leadingNamedArguments = [] {
-    constexpr std::array<bool, sizeof...(Args) + 1> namedArguments{NamedArgument<Args>..., false};
-    std::size_t n = 0;
-    while (namedArguments[n])
-    {
-        ++n;
-    }
-    return n;
+    constexpr std::array<bool, sizeof...(Args)> namedArguments{NamedArgument<Args>...};
+    return std::size_t(std::ranges::find(namedArguments, false) - namedArguments.begin());
 }();
 
 /** Whether a named argument of \a Args follows an input. */
 template <typename... Args>
 inline constexpr bool namedArgumentAfterInput = [] {
-    constexpr std::array<bool, sizeof...(Args) + 1> namedArguments{NamedArgument<Args>..., false};
-    for (std::size_t i = leadingNamedArguments<Args...>; i < sizeof...(Args); ++i)
-    {
-        if (namedArguments[i])
-        {
-            return true;
-        }
-    }
-    return false;
+    constexpr std::array<bool, sizeof...(Args)> namedArguments{NamedArgument<Args>...};
+    return std::find(
+               namedArguments.begin() + std::ptrdiff_t(leadingNamedArguments<Args...>),
+               namedArguments.end(),
+               true
+           )
+        != namedArguments.end();
 }();
 
 /** The first of \a Ts that is not void, or void. */
@@ -3334,16 +3327,8 @@ private:
                 "on<Name>(path<Tag>); "
                 "it has no state for a path of several tags to lie in"
             );
-            constexpr std::array<bool, InputCount + 1> matches{
-                std::is_same_v<TransformInputTag<Inputs>, PathTag<Path>>...,
-                false
-            };
-            std::size_t j = 0;
-            while (j < InputCount && !matches[j])
-            {
-                ++j;
-            }
-            return j;
+            constexpr std::array<bool, InputCount> matches{std::is_same_v<TransformInputTag<Inputs>, PathTag<Path>>...};
+            return std::size_t(std::ranges::find(matches, true) - matches.begin());
         }
     }
 
@@ -4298,13 +4283,8 @@ transformModelAbout(
  */
 template <typename... Inputs>
 inline constexpr std::size_t linearizedInputIndex = [] {
-    constexpr std::array<bool, sizeof...(Inputs) + 1> isMarked{isLinearizedInput<Inputs>..., true};
-    std::size_t i = 0;
-    while (!isMarked[i])
-    {
-        ++i;
-    }
-    return i;
+    constexpr std::array<bool, sizeof...(Inputs)> isMarked{isLinearizedInput<Inputs>...};
+    return std::size_t(std::ranges::find(isMarked, true) - isMarked.begin());
 }();
 
 /** \returns \a model pushed through by \a method at \a inputs (see transform()): the positional

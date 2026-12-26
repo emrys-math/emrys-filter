@@ -11,6 +11,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -1671,11 +1672,7 @@ public:
         Scalar const quantile = Eigen::numext::sqrt(chiSquaredQuantile<Scalar>(Scalar(1) - Scalar(2) * delta, 1));
         // An open-addressing table of the occupied bins: a slot is a flag and a key per coordinate,
         // and there are at least twice as many slots as draws.
-        Index slots = 1;
-        while (slots < 2 * maximum)
-        {
-            slots *= 2;
-        }
+        Index const slots = Index(std::bit_ceil(std::size_t(2 * maximum)));
         Index const stride = m_rows + 1;
         m_binTable.resize(std::size_t(stride * slots));
         for (Index s = 0; s < slots; ++s)
@@ -2148,10 +2145,7 @@ private:
             Index const begin = i == 0 ? Index{0} : m_counts[std::size_t(i - 1)];
             Index const end = m_counts[std::size_t(i)];
             EMRYS_FILTER_ASSERT(end >= begin && "an offspring count is at least zero");
-            for (Index k = begin; k < end; ++k)
-            {
-                m_ancestors[std::size_t(k)] = i;
-            }
+            std::fill_n(m_ancestors.begin() + begin, end - begin, i);
         });
         return children;
     }

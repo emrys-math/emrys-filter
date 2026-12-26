@@ -8,7 +8,9 @@
  * input is.
  */
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -720,12 +722,7 @@ template <typename... NamedArguments>
 readsArgumentPosition()
 {
     constexpr bool found[] = {isReadsArgument<NamedArguments>...};
-    std::size_t i = 0;
-    while (!found[i])
-    {
-        ++i;
-    }
-    return i;
+    return std::size_t(std::ranges::find(found, true) - std::begin(found));
 }
 
 /** The type of the reads() named argument among \a NamedArguments. */
@@ -741,12 +738,7 @@ affineConstantsAmong(NamedArguments const &... namedArguments)
     auto const all = std::tie(namedArguments...);
     constexpr std::size_t I = [] {
         constexpr bool found[] = {isAffineConstants<NamedArguments>...};
-        std::size_t i = 0;
-        while (!found[i])
-        {
-            ++i;
-        }
-        return i;
+        return std::size_t(std::ranges::find(found, true) - std::begin(found));
     }();
     return std::get<I>(all);
 }
@@ -818,12 +810,7 @@ affineMapAmong(NamedArguments const &... namedArguments)
     auto const all = std::tie(namedArguments...);
     constexpr std::size_t I = [] {
         constexpr bool found[] = {(isAffineConstants<NamedArguments> || isAffineMatrix<NamedArguments>)...};
-        std::size_t i = 0;
-        while (!found[i])
-        {
-            ++i;
-        }
-        return i;
+        return std::size_t(std::ranges::find(found, true) - std::begin(found));
     }();
     return std::get<I>(all);
 }
