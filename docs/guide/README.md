@@ -41,11 +41,11 @@ The forward recursion over a `CategoricalParams`, emission models (`EmissionTabl
 
 ### 2. Rao-Blackwellized filters
 
-The shared Rao-Blackwellized core, `PointGrid` and `GridCells`, the sparse `GridGaussianParams` state, the Rao-Blackwellized point-mass filter, the Bayesian grid filter (`PointMassFilter`) as its case with nothing left Gaussian, and the Rao-Blackwellized particle filter with `ParticleGaussianParams`. Why there is no transition kernel between cells; the update given a block; and these filters' policies, time steps, allocation, result views, and printing.
+The shared Rao-Blackwellized core, `PointGrid` and `GridCells`, the sparse `GridGaussianParams` state, the Rao-Blackwellized point-mass filter, the Bayesian grid filter (`PointMassFilter`) as its case with nothing left Gaussian, and the Rao-Blackwellized particle filter with `ParticleGaussianParams`. The update given a block; the propagation of a gridded block that moves; the particle filter's steps that use the measurement and its static block; and these filters' policies, time steps, allocation, results, and printing.
 
-- Decisions: [rb-point-mass], [rao-blackwellized-core], and [rb-particle-filter]; [allocation], [covariance-update-forms], [fixed-step-models], [returned-jacobians], [covariance-reset], [execution-policies], [component-first], [filters-and-recursions], [view-stamp], [time-steps], [printing-and-simulation].
+- Decisions: [rb-point-mass], [rao-blackwellized-core], and [rb-particle-filter]; [allocation], [covariance-update-forms], [fixed-step-models], [returned-jacobians], [covariance-reset], [execution-policies], [component-first], [filters-and-recursions], [view-stamp], [time-steps], [printing-and-simulation], [particle-steps], [resampler-shape], [carried-inputs], [consider-states], [state-constraints], and [state-access].
 - Headers: `Distributions/Conditionals.h`, `Distributions/GridGaussian.h`, `Distributions/ParticleGaussian.h`, `Filters/RbUpdate.h`, `Filters/RbPointMassFilter.h`, `Filters/RbParticleFilter.h`, and `given()` in `Models/Measurement.h`.
-- Tests: `tests/Filters/rb_point_mass_filter`, `rb_particle_filter`, and their cases in `tests/allocation_particles`, `tests/parallel`, `tests/Filters/time_steps`.
+- Tests: in `tests/Filters/`, the files named `rb_*`, `point_mass_filter`, `grid_propagation`, `correlated_rb_particles`, and `selected_rb_filter`, and these filters' cases in `time_steps` and `update_failure`; `tests/allocation_particles`, `tests/parallel_rao_blackwell`, `tests/Models/batched_across_rb*`, and `tests/Models/constraints_particles`.
 - The prune actions are `Upkeep.h`'s; refinement is a resampler over a static block (`tests/Filters/rb_static_block`).
 
 ### 3. Smoothing

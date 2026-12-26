@@ -74,7 +74,7 @@ Entries come from three places: a design decision that defers something for lack
 
 ## 7. Selective grid refinement and coarsening
 
-**Need.** The point-mass filters of [rb-point-mass] keep fixed cells; [rao-blackwellized-core]'s open question is refining a grid selectively. Splitting chosen cells needs per-cell covariances carried through the split, and keeping the parents would let the children's spread reconsider the split later. Replaying past measurements against new cells needs the measurement history, which the library doesn't keep.
+**Need.** The point-mass filters of [rb-point-mass] keep fixed cells. A grid that refines is particles of a static block, each a box with its own kernel, whose resampler splits the ones it chooses [resampler-shape]; the library has the mechanism and no published rule for which to split. Nothing merges boxes again: keeping the parents would let the children's spread reconsider the split later. Replaying past measurements against new cells needs the measurement history, which the library doesn't keep.
 
 **Open.** A refinement rule for a point-mass grid with per-cell Gaussians (a Rao-Blackwellized grid), with the error of sharing a parent's probability among children against replaying the measurements, and a coarsening rule that is its inverse. The same shape as splitting a mixture component, item 6, with the cells' positions fixed.
 
