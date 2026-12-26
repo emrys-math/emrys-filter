@@ -460,8 +460,9 @@ TEST(UpdateFailure, ARbPointMassFilterKeepsItsState)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-1.0, -1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3});
     auto const velocity = GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d{0.5, -0.5}, Eigen::Matrix2d::Zero()};
-    auto shared = RbPointMassFilter{RandomWalk<Velocity>{0.01}, grid, velocity};
-    auto perPoint = RbPointMassFilter{RandomWalk<Velocity>{0.01}, grid, velocity, PerPointCovariance{}};
+    auto shared = RbPointMassFilter{RandomWalk<Velocity>{0.01}, Emrys::GridGaussianParams{grid, velocity}};
+    auto perPoint =
+        RbPointMassFilter{RandomWalk<Velocity>{0.01}, Emrys::GridGaussianParams{grid, velocity, PerPointCovariance{}}};
     auto const sharedBefore = shared.state();
     auto const perPointBefore = perPoint.state();
     auto const fromShared = shared.update(makeVelocityFix(methods::linearized(), 0.0));
@@ -881,8 +882,10 @@ TEST(UpdateFailure, APointMassFilterReturnsNonFiniteForALikelihoodThatIsNanOrInf
         );
         EXPECT_EQ(filter.state().size(), 9);
     };
-    check(RbPointMassFilter{RandomWalk<Velocity>{0.01}, grid, velocity});
-    check(RbPointMassFilter{RandomWalk<Velocity>{0.01}, grid, velocity, PerPointCovariance{}});
+    check(RbPointMassFilter{RandomWalk<Velocity>{0.01}, Emrys::GridGaussianParams{grid, velocity}});
+    check(
+        RbPointMassFilter{RandomWalk<Velocity>{0.01}, Emrys::GridGaussianParams{grid, velocity, PerPointCovariance{}}}
+    );
 
     auto const whole =
         regularGrid<Composite<Position>, Position>(Eigen::Vector2d{-1.0, -1.0}, Eigen::Vector2d{1.0, 1.0}, {3, 3});

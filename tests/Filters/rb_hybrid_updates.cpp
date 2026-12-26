@@ -148,7 +148,7 @@ makeGrid()
 auto
 makeCellFilter()
 {
-    return RbPointMassFilter{makeChain(), makeCellMotion(), makeGrid(), initialHybrid()};
+    return RbPointMassFilter{makeChain(), makeCellMotion(), Emrys::GridGaussianParams{makeGrid(), initialHybrid()}};
 }
 
 auto

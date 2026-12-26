@@ -620,57 +620,149 @@ updateGivenLikelihood(
     }
 }
 
+/** The most hybrids that one batch of forEachHybridBatch() holds under a policy other than Sequential: enough that a
+ * batch's own scratch costs little beside the steps, and few enough that some thousands of points share out over the
+ * threads.
+ */
+inline constexpr Eigen::Index hybridBatchSize = 32;
+
+/** Calls \a f(begin, length, scratch) on batches that cover <tt>[0, count)</tt> once each, with the scratch that the
+ * steps of the batch's hybrids write, \a steps being the ImmRecursion that takes them: under Sequential one batch with
+ * the recursion's own scratch, and otherwise batches of at most hybridBatchSize under \a policy, each with scratch
+ * of its own from the recursion's allocator, which is then called from several threads.
+ */
+template <ExecutionPolicy P, typename Steps, typename F>
+void
+forEachHybridBatch(P && policy, Eigen::Index count, Steps & steps, F const & f)
+{
+    if constexpr (isSequential<P>)
+    {
+        f(Eigen::Index{0}, count, steps.scratch());
+    }
+    else
+    {
+        forEachBatch(
+            std::forward<P>(policy),
+            count,
+            hybridBatchSize,
+            [&](Eigen::Index begin, Eigen::Index length, Eigen::Index) {
+                auto scratch = steps.makeScratch(steps.get_allocator());
+                f(begin, length, scratch);
+            }
+        );
+    }
+}
+
+/** The error of a loop over points that may run in parallel: the first set, under a sequential
+ * loop, and one of those set under another.
+ */
+class FirstError
+{
+public:
+
+    /** Keeps \a error unless an error is kept already. */
+    void
+    set(NumericError error)
+    {
+        int none = -1;
+        m_code.compare_exchange_strong(none, static_cast<int>(error));
+    }
+
+    /** \returns whether an error is kept, so that the points left may be skipped */
+    [[nodiscard]] bool
+    failed() const
+    {
+        return m_code.load() >= 0;
+    }
+
+    /** \returns nothing, or the error kept */
+    [[nodiscard]] std::expected<void, NumericError>
+    result() const
+    {
+        int const code = m_code.load();
+        if (code < 0)
+        {
+            return {};
+        }
+        return std::unexpected{static_cast<NumericError>(code)};
+    }
+
+private:
+
+    std::atomic<int> m_code{-1};  ///< the error's value, or -1 for none
+};
+
 /** Updates each point's hybrid in the per-point store \a hybrids where it is, by
- * \a updateOne(hybrid, sampled, oneResult), with the point's value as \a sampled (see
- * withPoint()) and \a oneResult, an HybridFilterUpdate, reused from point to point, and records in
+ * \a updateOne(hybrid, sampled, scratch, oneResult), with the point's value as \a sampled (see
+ * withPoint()), the scratch of \a steps' or of the batch the point is in (forEachHybridBatch()), and \a oneResult, the
+ * HybridFilterUpdate that \a emptyResult() makes for each batch, reused from point to point, and records in
  * \a likelihoods each point's log-likelihood, the IMM's evidence, and the NIS of its most probable
  * mode after the update, of that mode's most probable branch. A point no mode accepts keeps its
  * hybrid, which the recursion leaves as it was, and gets likelihood zero. Nothing is copied to undo a
  * failure (decisions.md [update-outcomes]): a point whose update fails keeps its hybrid, and the
- * points before it keep theirs updated.
+ * points updated before it keep theirs updated.
  *
- * \returns nothing, or the first failed point's error
+ * \returns nothing, or a failed point's error, the first's under Sequential
  */
-template <typename Points, typename Store, typename Likelihoods, typename OneResult, typename UpdateOne>
+template <
+    ExecutionPolicy P,
+    typename Steps,
+    typename Points,
+    typename Store,
+    typename Likelihoods,
+    typename EmptyResult,
+    typename UpdateOne>
 [[nodiscard]] std::expected<void, NumericError>
 updateHybridsGiven(
+    P && policy,
+    Steps & steps,
     Points const & points,
     Store & hybrids,
     Likelihoods & likelihoods,
-    OneResult & oneResult,
+    EmptyResult const & emptyResult,
     UpdateOne const & updateOne
 )
 {
     likelihoods.reject(points.size(), 0);
-    for (Eigen::Index i = 0; i < points.size(); ++i)
-    {
-        auto & hybrid = hybrids.conditional(i);
-        auto const updated = withPoint(points, i, [&](auto const & sampled) {
-            return updateOne(hybrid, sampled, oneResult);
-        });
-        if (!updated)
+    auto failure = FirstError{};
+    auto const updateBatch = [&](Eigen::Index begin, Eigen::Index length, auto & scratch) {
+        auto oneResult = emptyResult();
+        for (Eigen::Index i = begin; i < begin + length; ++i)
         {
-            return std::unexpected{updated.error()};
+            if (failure.failed())
+            {
+                return;
+            }
+            auto & hybrid = hybrids.conditional(i);
+            auto const updated = withPoint(points, i, [&](auto const & sampled) {
+                return updateOne(hybrid, sampled, scratch, oneResult);
+            });
+            if (!updated)
+            {
+                failure.set(updated.error());
+                return;
+            }
+            if (i == 0)
+            {
+                likelihoods.innovationSize = oneResult.modes.front().innovationSize();
+            }
+            if (!oneResult.accepted)
+            {
+                continue;
+            }
+            likelihoods.logLikelihoodData[std::size_t(i)] = oneResult.logLikelihood();
+            // The NIS of the most probable mode after the update, and of its most probable branch.
+            Eigen::Index mode = 0;
+            static_cast<void>(internal::maxCoeffAndIndex(hybrid.modes().logWeights(), mode));
+            auto const & branches = oneResult.modes[std::size_t(mode)].branches;
+            auto const best = std::ranges::max_element(branches, [](auto const & a, auto const & b) {
+                return a.logWeight < b.logWeight;
+            });
+            likelihoods.nisData[std::size_t(i)] = (*best).nis();
         }
-        if (i == 0)
-        {
-            likelihoods.innovationSize = oneResult.modes.front().innovationSize();
-        }
-        if (!oneResult.accepted)
-        {
-            continue;
-        }
-        likelihoods.logLikelihoodData[std::size_t(i)] = oneResult.logLikelihood();
-        // The NIS of the most probable mode after the update, and of its most probable branch.
-        Eigen::Index mode = 0;
-        static_cast<void>(internal::maxCoeffAndIndex(hybrid.modes().logWeights(), mode));
-        auto const & branches = oneResult.modes[std::size_t(mode)].branches;
-        auto const best = std::ranges::max_element(branches, [](auto const & a, auto const & b) {
-            return a.logWeight < b.logWeight;
-        });
-        likelihoods.nisData[std::size_t(i)] = (*best).nis();
-    }
-    return {};
+    };
+    forEachHybridBatch(std::forward<P>(policy), points.size(), steps, updateBatch);
+    return failure.result();
 }
 
 /** Whether \a Model is a SwitchingModel, under which each point of a Rao-Blackwellized filter holds
@@ -913,38 +1005,6 @@ wholeStep(R const & resolved, TimeScalar step)
         };
     }
 }
-
-/** The error of a loop over points that may run in parallel: the first set, under a sequential
- * loop, and one of those set under another.
- */
-class FirstError
-{
-public:
-
-    /** Keeps \a error unless an error is kept already. */
-    void
-    set(NumericError error)
-    {
-        int none = -1;
-        m_code.compare_exchange_strong(none, static_cast<int>(error));
-    }
-
-    /** \returns nothing, or the error kept */
-    [[nodiscard]] std::expected<void, NumericError>
-    result() const
-    {
-        int const code = m_code.load();
-        if (code < 0)
-        {
-            return {};
-        }
-        return std::unexpected{static_cast<NumericError>(code)};
-    }
-
-private:
-
-    std::atomic<int> m_code{-1};  ///< the error's value, or -1 for none
-};
 
 /** A Kalman filter's steps for every point: the process model and the propagation method. */
 template <typename Model_, typename Method_>

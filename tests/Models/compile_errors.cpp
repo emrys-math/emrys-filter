@@ -4046,7 +4046,7 @@ constrainASqrtInformationForm(Emrys::SqrtInfoGaussianParams<Moving> & state)
 #endif
 
 #if defined(CONSTRAINT_ACROSS_THE_SAMPLED_BLOCK)  // static_assert: Constraint.h: a constraint on a
-                                                  // Rao-Blackwellized state names blocks of its sampled or gridded
+                                                  // Rao-Blackwellized state names blocks of its sampled
                                                   // block alone, or of the rest alone
 [[maybe_unused]] void
 constrainAcrossTheSampledBlock(Emrys::ParticleGaussianParams<Moving, Position> & state)

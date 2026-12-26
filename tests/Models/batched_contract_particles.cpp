@@ -190,8 +190,14 @@ TEST(BatchedContract, RbPointMassFilter)
     auto const rest =
         GaussianParams<Velocity>{Velocity{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}};
     auto const rate = Eigen::Matrix<double, 1, 1>{0.4};
-    auto perPoint = Emrys::RbPointMassFilter{Emrys::RandomWalk<Velocity>{0.1}, grid, rest, Emrys::PerPointCovariance{}};
-    auto batched = Emrys::RbPointMassFilter{Emrys::RandomWalk<Velocity>{0.1}, grid, rest, Emrys::PerPointCovariance{}};
+    auto perPoint = Emrys::RbPointMassFilter{
+        Emrys::RandomWalk<Velocity>{0.1},
+        Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}}
+    };
+    auto batched = Emrys::RbPointMassFilter{
+        Emrys::RandomWalk<Velocity>{0.1},
+        Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}}
+    };
     resetColumns();
     ASSERT_TRUE(perPoint.update(observe(methods::unscented(), rangeRateModel(), rate)));
     ASSERT_TRUE(batched.update(observe(methods::unscented(), batchedRangeRateModel(), rate)));

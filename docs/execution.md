@@ -54,7 +54,7 @@ The draws from a `std::uniform_random_bit_generator` stay sequential: they are d
 
 What a parallel loop calls, such as a model's `propagate()`, a measurement model's function, or a `ParticleSet::forEach()` callback, runs concurrently for different elements, so it must not write shared state. Under `par_unseq` and `unseq` it must not allocate or synchronize either, which rules out a space of dynamic size.
 
-The state's own allocator, unlike a policy's, may be called inside a loop: a result's slot that grows while its element updates, as a mixture filter's component update does into a result from `emptyUpdate()`, asks it for memory from that element's thread. Under a policy other than `Sequential` that allocator must be safe to call from several threads, as `std::pmr::synchronized_pool_resource` is and `std::pmr::monotonic_buffer_resource` is not.
+The state's own allocator, unlike a policy's, may be called inside a loop: a result's slot that grows while its element updates, as a mixture filter's component update does into a result from `emptyUpdate()`, asks it for memory from that element's thread, and the cells or particles of a Rao-Blackwellized filter that each hold a hybrid ask it for their IMM scratch, a batch of them at a time. Under a policy other than `Sequential` that allocator must be safe to call from several threads, as `std::pmr::synchronized_pool_resource` is and `std::pmr::monotonic_buffer_resource` is not.
 
 ## What a step allocates under a policy
 

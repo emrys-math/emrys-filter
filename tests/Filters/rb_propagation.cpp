@@ -461,7 +461,7 @@ TEST(RbPropagation, CellsPropagateWithAnInputAsAKalmanFilterPerCellDoes)
 {
     auto const model = velocityDriven(0.05);
     auto const check = [&](auto covariance) {
-        auto filter = RbPointMassFilter{model, makeGrid(), initialRest(), covariance};
+        auto filter = RbPointMassFilter{model, Emrys::GridGaussianParams{makeGrid(), initialRest(), covariance}};
         auto kalman = KalmanFilter{model, initialRest()};
         for (int k = 0; k < 3; ++k)
         {
@@ -487,12 +487,10 @@ TEST(RbPropagation, CellsOfAFixedStepModelWithAnInputTakeTheSteps)
     auto const model = velocityDriven(0.05);
     auto const grid = makeGrid();
     auto const check = [&](auto covariance) {
-        auto continuous = RbPointMassFilter{model, grid, initialRest(), covariance};
+        auto continuous = RbPointMassFilter{model, Emrys::GridGaussianParams{grid, initialRest(), covariance}};
         auto fixed = RbPointMassFilter{
             Emrys::FixedStepModel{model, grid.restSpace(), timeStep},
-            grid,
-            initialRest(),
-            covariance
+            Emrys::GridGaussianParams{grid, initialRest(), covariance}
         };
         auto once = fixed;
         for (int k = 0; k < 3; ++k)
@@ -530,8 +528,8 @@ TEST(RbPropagation, HybridCellsPropagateWithAnInputAsAnImmFilterDoes)
         1,
         GaussianParams<Rest>{Rest{}, Eigen::Vector2d{-0.5, 1.5}, 3.0 * Eigen::Matrix2d::Identity()}
     );
-    auto cells = RbPointMassFilter{chain, motion, makeGrid(), hybrid};
-    auto fixedCells = RbPointMassFilter{chain, fixedMotion, makeGrid(), hybrid};
+    auto cells = RbPointMassFilter{chain, motion, Emrys::GridGaussianParams{makeGrid(), hybrid}};
+    auto fixedCells = RbPointMassFilter{chain, fixedMotion, Emrys::GridGaussianParams{makeGrid(), hybrid}};
     auto stepped = fixedCells;
     auto imm = Emrys::ImmFilter{chain, motion, hybrid};
     for (int k = 0; k < 3; ++k)

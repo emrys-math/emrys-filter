@@ -23,9 +23,7 @@ TEST(BatchedAcross, RbPointMassFilterWithASharedCovarianceCallsOncePerBatchOfCel
     auto const make = [&](Emrys::Batched batched) {
         return Emrys::RbPointMassFilter{
             velocityTurnModel(batched),
-            grid,
-            rest,
-            Emrys::SharedCovariance{},
+            Emrys::GridGaussianParams{grid, rest, Emrys::SharedCovariance{}},
             methods::unscented()
         };
     };
@@ -118,9 +116,7 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesByLinearize
     auto const make = [&](Emrys::Batched batched) {
         return Emrys::RbPointMassFilter{
             velocityDragModel(batched),
-            grid,
-            rest,
-            Emrys::PerPointCovariance{},
+            Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}},
             methods::linearized()
         };
     };
@@ -161,9 +157,7 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellPropagatesBySigmaPoin
     auto const make = [&](Emrys::Batched batched) {
         return Emrys::RbPointMassFilter{
             velocityTurnModel(batched),
-            grid,
-            rest,
-            Emrys::PerPointCovariance{},
+            Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}},
             methods::unscented()
         };
     };
@@ -206,9 +200,7 @@ TEST(BatchedAcross, RbPointMassFilterWithCovariancesPerCellUpdatesBySigmaPointsI
     auto const run = [&](Emrys::Batched batched, auto const & policy) {
         auto filter = Emrys::RbPointMassFilter{
             velocityTurnModel(Emrys::batched()),
-            grid,
-            rest,
-            Emrys::PerPointCovariance{},
+            Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}},
             methods::unscented()
         };
         resetCalls();

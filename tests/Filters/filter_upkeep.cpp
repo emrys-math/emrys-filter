@@ -259,12 +259,20 @@ TEST(FilterUpkeep, ARbPointMassFilterTakesItsUpkeepLast)
     auto const rest = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Matrix2d{{4, 0}, {0, 0.01}}};
     auto const bias = ConstantVelocity<Bias, Drift>{0.01};
 
-    auto plain = RbPointMassFilter{bias, grid, rest, upkeep::pruneToSize(5)};
+    auto plain = RbPointMassFilter{bias, Emrys::GridGaussianParams{grid, rest}, upkeep::pruneToSize(5)};
     static_assert(std::is_same_v<decltype(plain)::UpkeepType, upkeep::PruneToSize>);
-    auto perCell = RbPointMassFilter{bias, grid, rest, Emrys::PerPointCovariance{}, upkeep::pruneToSize(5)};
+    auto perCell = RbPointMassFilter{
+        bias,
+        Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}},
+        upkeep::pruneToSize(5)
+    };
     static_assert(std::is_same_v<decltype(perCell)::UpkeepType, upkeep::PruneToSize>);
-    auto unscented =
-        RbPointMassFilter{bias, grid, rest, Emrys::PerPointCovariance{}, methods::unscented(), upkeep::pruneToSize(5)};
+    auto unscented = RbPointMassFilter{
+        bias,
+        Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}},
+        methods::unscented(),
+        upkeep::pruneToSize(5)
+    };
     static_assert(std::is_same_v<decltype(unscented)::UpkeepType, upkeep::PruneToSize>);
     static_assert(std::is_same_v<decltype(unscented)::MethodType, std::remove_cvref_t<decltype(methods::unscented())>>);
 
@@ -613,12 +621,22 @@ TEST(FilterUpkeep, APointMassFilterTakesItsUpkeepAfterACovarianceFormOrAChain)
     auto const chain = ContinuousTimeMarkovChain<Regime>{};
     auto const motion =
         byMode<Regime>(when<Slow>(ConstantVelocity<Bias, Drift>{0.01}), when<Fast>(ConstantVelocity<Bias, Drift>{4.0}));
-    auto plain = RbPointMassFilter{chain, motion, grid, rest, Count{&calls}};
+    auto plain = RbPointMassFilter{chain, motion, Emrys::GridGaussianParams{grid, rest}, Count{&calls}};
     static_assert(std::is_same_v<decltype(plain)::UpkeepType, Count>);
-    auto covariance = RbPointMassFilter{chain, motion, grid, rest, Emrys::PerPointCovariance{}, Count{&calls}};
+    auto covariance = RbPointMassFilter{
+        chain,
+        motion,
+        Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}},
+        Count{&calls}
+    };
     static_assert(std::is_same_v<decltype(covariance)::UpkeepType, Count>);
-    auto method =
-        RbPointMassFilter{chain, motion, grid, rest, Emrys::PerPointCovariance{}, methods::unscented(), Count{&calls}};
+    auto method = RbPointMassFilter{
+        chain,
+        motion,
+        Emrys::GridGaussianParams{grid, rest, Emrys::PerPointCovariance{}},
+        methods::unscented(),
+        Count{&calls}
+    };
     static_assert(std::is_same_v<decltype(method)::UpkeepType, Count>);
     static_assert(std::is_same_v<decltype(method)::MethodType, std::remove_cvref_t<decltype(methods::unscented())>>);
     EXPECT_TRUE(perCell.maintain().has_value());

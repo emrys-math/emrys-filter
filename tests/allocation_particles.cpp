@@ -1176,7 +1176,7 @@ expectRbpmFilterStepsWithinItsResource()
             return model;
         }
     }();
-    auto filter = RbPointMassFilter{chosen, std::move(grid), velocity, Covariance{}};
+    auto filter = RbPointMassFilter{chosen, Emrys::GridGaussianParams{std::move(grid), velocity, Covariance{}}};
     EXPECT_EQ(filter.get_allocator(), allocator);
     // The updates refill one result, which owns its arrays; update() would make a new one.
     auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
@@ -1242,7 +1242,7 @@ expectMovingGridStepsWithinItsResource()
             return makeModel();
         }
     }();
-    auto filter = RbPointMassFilter{chosen, std::move(grid), velocity};
+    auto filter = RbPointMassFilter{chosen, Emrys::GridGaussianParams{std::move(grid), velocity, PerPointCovariance{}}};
     auto result = typename decltype(filter)::UpdateType{filter.get_allocator()};
     expectStepsAllocateNothing(
         [&](int) {
@@ -1286,7 +1286,10 @@ expectRbpmFilterScratchFollowsAPropagatingAllocator()
     };
     using Rest = typename decltype(makeGrid(1, 3))::RestSpace;
     auto const velocity = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{1.0, 0.5}, Eigen::Matrix2d::Identity()};
-    auto filter = RbPointMassFilter{RandomWalk<Velocity>{0.01}, makeGrid(1, 3), velocity, Covariance{}};
+    auto filter = RbPointMassFilter{
+        RandomWalk<Velocity>{0.01},
+        Emrys::GridGaussianParams{makeGrid(1, 3), velocity, Covariance{}}
+    };
     filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));
     filter.setState(typename decltype(filter)::StateType{makeGrid(2, 5), velocity});
@@ -1434,8 +1437,7 @@ TEST(Allocation, HybridRbpmFilterScratchFollowsAPropagatingAllocator)
             Emrys::when<Cruise>(RandomWalk<Velocity>{0.01}),
             Emrys::when<Maneuvering>(RandomWalk<Velocity>{0.5})
         ),
-        makeGrid(1, 3),
-        hybridIn(1)
+        Emrys::GridGaussianParams{makeGrid(1, 3), hybridIn(1)}
     };
     filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeFix<Position>(Eigen::Vector2d{0.5, -0.5})));

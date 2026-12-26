@@ -116,10 +116,7 @@ auto const speed = Emrys::GaussianParams<Speed>{
     Emrys::ValueVector<Speed>{1.0},
     Emrys::DifferenceMatrix<Speed>{{0.04}}};
 // The model writes the place and the speed, so the place moves.
-auto cart = Emrys::RbPointMassFilter{
-    Emrys::ConstantVelocity<Place, Speed>{q},
-    track,
-    speed};
+auto cart = Emrys::RbPointMassFilter{Emrys::ConstantVelocity<Place, Speed>{q}, Emrys::GridGaussianParams{track, speed, Emrys::PerPointCovariance{}}};
 auto const pruneCart = Emrys::upkeep::pruneBelow(1e-9);
 
 if (!cart.propagate(dt)) {

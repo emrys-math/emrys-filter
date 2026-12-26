@@ -432,10 +432,14 @@ TEST(ModelMoves, EachFilterMovesItsModelOnce)
     auto const grid =
         Emrys::regularGrid<Whole, Cell>(Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}, {4});
     expectMoves("RbPointMassFilter", countsOf([&] {
-                    return Emrys::RbPointMassFilter{makeModel(), grid, makeInitial()};
+                    return Emrys::RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, makeInitial()}};
                 }));
     expectMoves("RbPointMassFilter, upkeep", countsOf([&] {
-                    return Emrys::RbPointMassFilter{makeModel(), grid, makeInitial(), Emrys::upkeep::pruneToSize(2)};
+                    return Emrys::RbPointMassFilter{
+                        makeModel(),
+                        Emrys::GridGaussianParams{grid, makeInitial()},
+                        Emrys::upkeep::pruneToSize(2)
+                    };
                 }));
 }
 
@@ -468,7 +472,10 @@ TEST(ModelMoves, ASwitchingFilterMovesItsMotionTwice)
     using Whole = Composite<Cell, Position, Velocity>;
     auto const grid =
         Emrys::regularGrid<Whole, Cell>(Eigen::Matrix<double, 1, 1>{0.0}, Eigen::Matrix<double, 1, 1>{1.0}, {4});
-    expectMoves("RbPointMassFilter", countsOf([&] {
-                    return Emrys::RbPointMassFilter{Chain{}, makeModel(), grid, makeHybrid()};
-                }));
+    expectMoves(
+        "RbPointMassFilter",
+        countsOf([&] {
+            return Emrys::RbPointMassFilter{Chain{}, makeModel(), Emrys::GridGaussianParams{grid, makeHybrid()}};
+        })
+    );
 }

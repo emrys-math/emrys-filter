@@ -188,13 +188,15 @@ makeGridFilter()
     );
     return RbPointMassFilter{
         ConstantVelocity<Bias, Drift, Scalar>{Scalar(0.01)},
-        grid,
-        GaussianParams<Rest, Scalar>{
-            Rest{},
-            Eigen::Matrix<Scalar, 2, 1>{Scalar(0.5), Scalar(0)},
-            Eigen::Matrix<Scalar, 2, 2>{{Scalar(4), Scalar(0)}, {Scalar(0), Scalar(0.01)}}
-        },
-        Covariance{}
+        Emrys::GridGaussianParams{
+            grid,
+            GaussianParams<Rest, Scalar>{
+                Rest{},
+                Eigen::Matrix<Scalar, 2, 1>{Scalar(0.5), Scalar(0)},
+                Eigen::Matrix<Scalar, 2, 2>{{Scalar(4), Scalar(0)}, {Scalar(0), Scalar(0.01)}}
+            },
+            Covariance{}
+        }
     };
 }
 
@@ -316,7 +318,7 @@ TEST(RbAxes, ARbPointMassFilterOverAStateOfUnboundedRunTimeSizeMatchesAKalmanFil
         Eigen::VectorXd{prior.mean().tail(6)},
         Eigen::MatrixXd{prior.covarianceLower().bottomRightCorner(6, 6)}
     };
-    auto filter = RbPointMassFilter{UnboundedProblem::drift(), grid, landmarks};
+    auto filter = RbPointMassFilter{UnboundedProblem::drift(), Emrys::GridGaussianParams{grid, landmarks}};
     auto kalman = KalmanFilter{UnboundedProblem::drift(), landmarks};
     filter.propagate(1.0);
     kalman.propagate(1.0);
@@ -368,8 +370,7 @@ TEST(RbAxesDeathTest, ANegativeStepCountAndModesThatDoNotPartitionTheRestFail)
     auto const rest = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Matrix2d{{4, 0}, {0, 0.01}}};
     auto cells = RbPointMassFilter{
         Emrys::FixedStepModel{ConstantVelocity<Bias, Drift>{0.01}, grid.restSpace(), 1.0},
-        grid,
-        rest
+        Emrys::GridGaussianParams{grid, rest}
     };
     EXPECT_DEATH(cells.propagate(Emrys::Steps{-1}), "the number of steps must be nonnegative");
 
@@ -385,8 +386,7 @@ TEST(RbAxesDeathTest, ANegativeStepCountAndModesThatDoNotPartitionTheRestFail)
                 Emrys::when<Steady>(ConstantVelocity<Bias, Drift>{0.01}),
                 Emrys::when<Maneuvering>(Emrys::RandomWalk<Bias>{0.1})
             ),
-            grid,
-            hybrid
+            Emrys::GridGaussianParams{grid, hybrid}
         ),
         "every mode's process model must write every coordinate of the rest of the state once"
     );

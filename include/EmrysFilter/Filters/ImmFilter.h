@@ -430,8 +430,9 @@ struct GivenComponent
  *
  * ImmFilter owns a hybrid and runs this on it; MixtureFilter runs it on each
  * hybrid of a mixture of hybrids, in order, since the scratch is one per recursion (not
- * \c Reentrant). The scratch comes from the allocator the recursion is given, which must equal
- * the hybrids' (see \ref Allocation).
+ * \c Reentrant). A Rao-Blackwellized filter runs it on the hybrid of each of its points, and under a parallel policy
+ * gives the steps scratch of its own (makeScratch()), one per batch of points. The scratch comes from the allocator the
+ * recursion is given, which must equal the hybrids' (see \ref Allocation).
  *
  * \tparam Component_  the component given one mode (see Component), such as a Gaussian
  * \tparam Model_      a SwitchingModel over the mode space, of process models whose blocks
@@ -474,6 +475,16 @@ public:
     using JointType = HybridPropagatedJoint<SpaceType, ModeSpaceType, Scalar, Allocator_>;
 
     static constexpr bool Reentrant = false;  ///< the steps write the scratch, so they run one at a time
+
+    /** The components, one per mode, that a step builds and exchanges with the state's. The recursion holds one, which
+     * its steps write; a caller that runs the steps of several hybrids at once gives each of those running a scratch
+     * of its own.
+     */
+    struct Scratch
+    {
+        typename StateType::ConditionalsType propagated;  ///< the mixed and propagated components
+        typename StateType::ConditionalsType posterior;   ///< the updated components
+    };
 
     /** The MeasurementUpdate on one mode's component of the measurement it is updated by for \a M,
      * a Measurement or a ByMode of them (see internal::ModeResolved), or, for a square-root form, the
@@ -553,11 +564,8 @@ public:
     )
         : m_model{model}
         , m_method{internal::propagationMethod(m_model, std::move(method))}
-        , m_propagated(ComponentAllocator(allocator))
-        , m_posterior(ComponentAllocator(allocator))
-    {
-        reserveScratch();
-    }
+        , m_scratch{makeScratch(allocator)}
+    {}
 
     /** As ImmRecursion(model, method, allocator), with \a model moved into the recursion once
      * (decisions.md [moved-models]).
@@ -565,17 +573,14 @@ public:
     explicit ImmRecursion(Model_ && model, MethodFor<Model_, Method_> method = {}, Allocator_ const & allocator = {})
         : m_model{std::move(model)}
         , m_method{internal::propagationMethod(m_model, std::move(method))}
-        , m_propagated(ComponentAllocator(allocator))
-        , m_posterior(ComponentAllocator(allocator))
-    {
-        reserveScratch();
-    }
+        , m_scratch{makeScratch(allocator)}
+    {}
 
     /** \returns the allocator of the scratch */
     [[nodiscard]] allocator_type
     get_allocator() const
     {
-        return allocator_type(m_propagated.get_allocator());
+        return allocator_type(m_scratch.propagated.get_allocator());
     }
 
     /** Replaces the scratch with storage from \a allocator, when a state from another allocator
@@ -584,9 +589,29 @@ public:
     void
     resetScratch(Allocator_ const & allocator)
     {
-        m_propagated = ConditionalsType(ComponentAllocator(allocator));
-        m_posterior = ConditionalsType(ComponentAllocator(allocator));
-        reserveScratch();
+        m_scratch = makeScratch(allocator);
+    }
+
+    /** \returns empty scratch from \a allocator, with room for every mode */
+    [[nodiscard]] Scratch
+    makeScratch(Allocator_ const & allocator) const
+    {
+        auto scratch =
+            Scratch{ConditionalsType(ComponentAllocator(allocator)), ConditionalsType(ComponentAllocator(allocator))};
+        auto const modes = std::size_t(m_model.modeSpace().cardinality());
+        scratch.propagated.reserve(modes);
+        if constexpr (!IsForm)
+        {
+            scratch.posterior.reserve(modes);
+        }
+        return scratch;
+    }
+
+    /** \returns the recursion's own scratch, which the steps that are given none write */
+    [[nodiscard]] Scratch &
+    scratch()
+    {
+        return m_scratch;
     }
 
     /** \returns the switching model */
@@ -640,7 +665,7 @@ public:
     propagate(StateType & state, TimeStep<Scalar> auto const & dt, Inputs const &... inputs)
     {
         Scalar const step = internal::toScalarTime<Scalar>(dt);
-        return propagateOver(state, m_model.transition(step), step, inputs...);
+        return propagateOver(m_scratch, state, m_model.transition(step), step, inputs...);
     }
 
     /** Mixes \a state's components through the chain, moves each by its mode's fixed-step model's
@@ -652,18 +677,57 @@ public:
     [[nodiscard]] auto
     propagate(StateType & state, Inputs const &... inputs)
     {
+        return propagateWith(m_scratch, state, inputs...);
+    }
+
+    /** Moves \a state forward as propagate(state, dt, inputs...) does, with \a chain, the chain over the step \a step,
+     * already computed, and writing \a scratch rather than the recursion's own: a caller that moves many hybrids
+     * computes the chain once, and may move several at once, each with scratch of its own.
+     */
+    template <typename Chain, typename... Inputs>
+        requires(!isFixedStep<Model_>)
+    [[nodiscard]] auto
+    propagateWith(
+        Scratch & scratch,
+        StateType & state,
+        Chain const & chain,
+        Scalar step,
+        Inputs const &... inputs
+    ) const
+    {
+        return propagateOver(scratch, state, chain, step, inputs...);
+    }
+
+    /** Moves \a state forward as propagate(state, inputs...) does with fixed-step models, writing \a scratch rather
+     * than the recursion's own, so that a caller may move several hybrids at once, each with scratch of its own.
+     */
+    template <typename... Inputs>
+        requires isFixedStep<Model_>
+    [[nodiscard]] auto
+    propagateWith(Scratch & scratch, StateType & state, Inputs const &... inputs) const
+    {
         auto const & chainOverStep = m_model.transition();
         if constexpr (IsForm)
         {
-            return moveModes(state, chainOverStep, [&](ComponentType & moved, auto const & model, auto const &) {
-                return internal::propagateInPlace(moved, model, inputs...);
-            });
+            return moveModes(
+                scratch,
+                state,
+                chainOverStep,
+                [&](ComponentType & moved, auto const & model, auto const &) {
+                    return internal::propagateInPlace(moved, model, inputs...);
+                }
+            );
         }
         else
         {
-            moveModes(state, chainOverStep, [&](ComponentType const & mixed, auto const & model, auto const &) {
-                return Emrys::propagate(mixed, model, inputs...);
-            });
+            moveModes(
+                scratch,
+                state,
+                chainOverStep,
+                [&](ComponentType const & mixed, auto const & model, auto const &) {
+                    return Emrys::propagate(mixed, model, inputs...);
+                }
+            );
         }
     }
 
@@ -708,7 +772,7 @@ public:
                 return Emrys::propagate(method, filtered, model, step, inputs...);
             }
         );
-        propagateOver(state, chainOverStep, step, inputs...);
+        propagateOver(m_scratch, state, chainOverStep, step, inputs...);
     }
 
     /** Moves \a state forward as propagate(state, inputs...) does with fixed-step models.
@@ -800,7 +864,7 @@ public:
         static_assert(checkModeMeasurement<M>());
         // A gate's threshold is computed once here, not once per mode.
         auto const & reducing = internal::withThresholdsFor<Scalar>(policy, measurement, state.space());
-        return updateModes(state, reducing, result, [&](Eigen::Index m, auto const & updateMode) {
+        return updateModes(m_scratch, state, reducing, result, [&](Eigen::Index m, auto const & updateMode) {
             return forMode(state, measurement, m, [&](auto const & resolved, Eigen::Index component) {
                 return updateMode(resolved, component);
             });
@@ -864,11 +928,37 @@ public:
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
+        return updateWith(m_scratch, state, measurement, givenBlock, policy, result);
+    }
+
+    /** As update(state, measurement, givenBlock, policy, result), writing \a scratch rather than the recursion's own,
+     * so that a caller may update several hybrids at once, each with a scratch and a result of its own.
+     */
+    template <
+        internal::ModeMeasurement M,
+        typename Space,
+        typename P,
+        typename Value,
+        typename Selection,
+        typename Policy,
+        typename ModeUpdate,
+        typename ResultAllocator>
+        requires(!IsForm)
+    [[nodiscard]] std::expected<void, NumericError>
+    updateWith(
+        Scratch & scratch,
+        StateType & state,
+        M const & measurement,
+        GivenBlock<Space, P, Value, Selection> const & givenBlock,
+        Policy const & policy,
+        HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
+    ) const
+    {
         static_assert(internal::checkOneNoisePosterior<M>());
         static_assert(checkModeMeasurement<M, Space, P, Selection>());
         if constexpr (internal::dependsOnMode<M>)
         {
-            return updateModes(state, policy, result, [&](Eigen::Index m, auto const & updateMode) {
+            return updateModes(scratch, state, policy, result, [&](Eigen::Index m, auto const & updateMode) {
                 return forMode(state, measurement, m, [&]<typename R>(R const & resolved, Eigen::Index component) {
                     if constexpr (internal::isWithNoiseComponent<R>)
                     {
@@ -902,13 +992,14 @@ public:
                 measurement,
                 internal::givenSelection(givenBlock)
             };
-            return updateGiven(state, f, givenBlock.value, policy, result);
+            return updateGivenWith(scratch, state, f, givenBlock.value, policy, result);
         }
     }
 
     /** As update(state, measurement, givenBlock, policy, result), with the measurement over the rest and
-     * the given block already resolved as \a f and the block's value \a value: a caller that
-     * updates many hybrids, each given its own value, resolves the measurement once. A measurement
+     * the given block already resolved as \a f and the block's value \a value, and writing \a scratch rather than the
+     * recursion's own: a caller that updates many hybrids, each given its own value, resolves the measurement once,
+     * and may update several at once, each with a scratch and a result of its own. A measurement
      * that depends on the mode takes update(state, measurement, givenBlock, policy, result), which
      * resolves each mode's measurement.
      */
@@ -923,17 +1014,18 @@ public:
         typename ResultAllocator>
         requires(!IsForm && !internal::dependsOnMode<M>)
     [[nodiscard]] std::expected<void, NumericError>
-    updateGiven(
+    updateGivenWith(
+        Scratch & scratch,
         StateType & state,
         internal::BlockGivenMeasurement<Scalar, Space, P, M, Selection> const & f,
         Value const & value,
         Policy const & policy,
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
-    )
+    ) const
     {
         using Given =
             internal::GivenMeasurement<internal::BlockGivenMeasurement<Scalar, Space, P, M, Selection> const &, Value>;
-        return updateModes(state, policy, result, [&](Eigen::Index, auto const & updateMode) {
+        return updateModes(scratch, state, policy, result, [&](Eigen::Index, auto const & updateMode) {
             return updateMode(Given{f, value}, Eigen::Index{-1});
         });
     }
@@ -1132,32 +1224,33 @@ private:
         }
     }
 
-    /** Reserves the scratch for every mode. */
-    void
-    reserveScratch()
-    {
-        auto const modes = std::size_t(m_model.modeSpace().cardinality());
-        m_propagated.reserve(modes);
-        if constexpr (!IsForm)
-        {
-            m_posterior.reserve(modes);
-        }
-    }
-
-    /** propagate(state, dt, inputs...) with \a chain, the chain over \a step, already computed */
+    /** propagate(state, dt, inputs...) with \a chain, the chain over \a step, already computed, and the scratch
+     * \a scratch
+     */
     template <typename Chain, typename... Inputs>
     [[nodiscard]] auto
-    propagateOver(StateType & state, Chain const & chain, Scalar step, Inputs const &... inputs)
+    propagateOver(
+        Scratch & scratch,
+        StateType & state,
+        Chain const & chain,
+        Scalar step,
+        Inputs const &... inputs
+    ) const
     {
         if constexpr (IsForm)
         {
-            return moveModes(state, chain, [&](ComponentType & moved, auto const & model, auto const & method) {
-                return internal::propagateInPlace(method, moved, model, step, inputs...);
-            });
+            return moveModes(
+                scratch,
+                state,
+                chain,
+                [&](ComponentType & moved, auto const & model, auto const & method) {
+                    return internal::propagateInPlace(method, moved, model, step, inputs...);
+                }
+            );
         }
         else
         {
-            moveModes(state, chain, [&](ComponentType const & mixed, auto const & model, auto const & method) {
+            moveModes(scratch, state, chain, [&](ComponentType const & mixed, auto const & model, auto const & method) {
                 return Emrys::propagate(method, mixed, model, step, inputs...);
             });
         }
@@ -1167,14 +1260,14 @@ private:
      * mixed component by \a propagateMode with its mode's process model and method, and moves the mode
      * probabilities by \a chain: the body of both forms of propagate(). For Gaussians \a propagateMode
      * returns the propagated component. For a square-root form it moves the component in place, in
-     * the state when the chain mixes nothing and in the scratch the mixed one is built in otherwise,
+     * the state when the chain mixes nothing and in \a scratch, where the mixed one is built, otherwise,
      * and returns a \c std::expected; a mode it fails on keeps the component it was to move from.
      *
      * \returns nothing, or for a square-root form the first failed mode's error
      */
     template <typename Chain, typename PropagateMode>
     [[nodiscard]] auto
-    moveModes(StateType & state, Chain const & chain, PropagateMode const & propagateMode)
+    moveModes(Scratch & scratch, StateType & state, Chain const & chain, PropagateMode const & propagateMode) const
     {
         if constexpr (IsForm)
         {
@@ -1186,6 +1279,7 @@ private:
                 }
             };
             moveModesBy(
+                scratch,
                 state,
                 chain,
                 [&](Eigen::Index j, auto const & model, auto const & method) {
@@ -1194,8 +1288,8 @@ private:
                     }));
                 },
                 [&](ComponentType && mixed, auto const & model, auto const & method) {
-                    m_propagated.push_back(std::move(mixed));
-                    keepFirst(propagateMode(m_propagated.back(), model, method));
+                    scratch.propagated.push_back(std::move(mixed));
+                    keepFirst(propagateMode(scratch.propagated.back(), model, method));
                 }
             );
             return failure;
@@ -1203,13 +1297,14 @@ private:
         else
         {
             moveModesBy(
+                scratch,
                 state,
                 chain,
                 [&](Eigen::Index j, auto const & model, auto const & method) {
-                    m_propagated.push_back(propagateMode(state.conditional(j), model, method));
+                    scratch.propagated.push_back(propagateMode(state.conditional(j), model, method));
                 },
                 [&](ComponentType && mixed, auto const & model, auto const & method) {
-                    m_propagated.push_back(propagateMode(mixed, model, method));
+                    scratch.propagated.push_back(propagateMode(mixed, model, method));
                 }
             );
         }
@@ -1217,16 +1312,22 @@ private:
 
     /** moveModes() with \a moveOwn, which moves mode \a j's own component when the chain mixes
      * nothing, and \a moveMixed, which moves mode \a j's mixed component otherwise. Both push to
-     * the scratch for Gaussians; a square-root form's \a moveOwn moves the state's component.
+     * \a scratch for Gaussians; a square-root form's \a moveOwn moves the state's component.
      */
     template <typename Chain, typename MoveOwn, typename MoveMixed>
     void
-    moveModesBy(StateType & state, Chain const & chain, MoveOwn const & moveOwn, MoveMixed const & moveMixed)
+    moveModesBy(
+        Scratch & scratch,
+        StateType & state,
+        Chain const & chain,
+        MoveOwn const & moveOwn,
+        MoveMixed const & moveMixed
+    ) const
     {
         Eigen::Index const count = state.size();
         auto const & logPrior = state.modes().logWeights();
         auto const & transitions = chain.matrix();
-        m_propagated.clear();
+        scratch.propagated.clear();
         if (transitions.isIdentity(Scalar(0)))
         {
             // The autonomous multiple model estimator: each mode's mixing puts all its weight on
@@ -1239,7 +1340,7 @@ private:
             }
             if constexpr (!IsForm)
             {
-                state.swapConditionals(m_propagated);
+                state.swapConditionals(scratch.propagated);
             }
             return;
         }
@@ -1266,7 +1367,7 @@ private:
                 moveMixed(std::move(mixed), model, method);
             });
         }
-        state.swapConditionals(m_propagated);
+        state.swapConditionals(scratch.propagated);
         state.setModes(propagatedModes);
     }
 
@@ -1318,7 +1419,7 @@ private:
      * slots a result holds from the last update are reused, each mode measured in its slot's
      * scratch where it has one, and the modes beyond them get new slots from the result's
      * allocator (see internal::updateSlot()). For Gaussians the posterior components are built
-     * apart and exchanged with the state's at the end, so a mode whose update fails, or a
+     * in \a scratch and exchanged with the state's at the end, so a mode whose update fails, or a
      * measurement no mode explains, leaves \a state as it was. A square-root form updates each
      * mode's component in place: a mode whose update fails keeps its component and stops the
      * update, the modes before it updated, with the mode probabilities as they were.
@@ -1330,11 +1431,12 @@ private:
     template <typename Policy, typename ModeUpdate, typename ResultAllocator, typename WithMeasurement>
     [[nodiscard]] std::expected<void, NumericError>
     updateModes(
+        Scratch & scratch,
         StateType & state,
         Policy const & policy,
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result,
         WithMeasurement const & withMeasurement
-    )
+    ) const
     {
         // Mode probabilities the caller left undefined fail the update before any mode is written.
         auto const logTotal = state.modes().logTotalWeight();
@@ -1347,7 +1449,7 @@ private:
         result.modes.erase(result.modes.begin() + held, result.modes.end());
         internal::UpdateAccess::logLikelihood(result) = Scalar(0);
         result.accepted = false;
-        m_posterior.clear();
+        scratch.posterior.clear();
         auto logLikelihoods = internal::uninitialized<typename StateType::ModesType::ArrayType>();
         logLikelihoods.resize(count);
         for (Eigen::Index m = 0; m < count; ++m)
@@ -1408,7 +1510,7 @@ private:
                             // The mode is weighted by the likelihood of the branches what it kept stands for.
                             logLikelihoods(m) = out.added ? measured.logLikelihood() + out.logWeight
                                                           : -Eigen::NumTraits<Scalar>::infinity();
-                            m_posterior.push_back(out.added ? std::move(*kept) : state.conditional(m));
+                            scratch.posterior.push_back(out.added ? std::move(*kept) : state.conditional(m));
                             result.accepted = result.accepted || out.added;
                             return out.added;
                         }
@@ -1451,7 +1553,7 @@ private:
         }
         if constexpr (!IsForm)
         {
-            state.swapConditionals(m_posterior);
+            state.swapConditionals(scratch.posterior);
         }
         state.setModes(std::move(modes));
         return {};
@@ -1460,10 +1562,7 @@ private:
     Model_ m_model;                                   ///< the switching model
     EMRYS_FILTER_NO_UNIQUE_ADDRESS Method_ m_method;  ///< the propagation method
 
-    // Scratch, exchanged with the state's components: the propagated ones and the posterior ones.
-    ConditionalsType m_propagated;  ///< the mixed and propagated components
-
-    ConditionalsType m_posterior;  ///< the updated components
+    Scratch m_scratch;  ///< the components that the steps given no scratch build, exchanged with the state's
 };
 
 namespace internal

@@ -122,8 +122,7 @@ TEST(PagesGridFilters, MovingBlock) {
     // The model writes the place and the speed, so the place moves.
     auto cart = Emrys::RbPointMassFilter{
         Emrys::ConstantVelocity<Place, Speed>{q},
-        track,
-        speed};
+        Emrys::GridGaussianParams{track, speed, Emrys::PerPointCovariance{}}};
     auto const pruneCart = Emrys::upkeep::pruneBelow(1e-9);
     // end snippet: moving
 

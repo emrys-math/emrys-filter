@@ -232,7 +232,7 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
     );
     auto const range = observe(methods::linearized(), rangeModel, Vector1{12.0});
     auto const check = [&](auto covariance) {
-        auto sequential = Emrys::RbPointMassFilter{model, grid, rest, covariance};
+        auto sequential = Emrys::RbPointMassFilter{model, Emrys::GridGaussianParams{grid, rest, covariance}};
         auto parallel = sequential;
         sequential.propagate(1.0);
         parallel.propagate(std::execution::par, 1.0);
@@ -263,8 +263,10 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
         ASSERT_EQ(parallel.state().size(), sequential.state().size());
         expectNear(parallel.state().logWeights(), sequential.state().logWeights(), 1e-12);
 
-        auto fixed =
-            Emrys::RbPointMassFilter{Emrys::FixedStepModel{model, grid.restSpace(), 1.0}, grid, rest, covariance};
+        auto fixed = Emrys::RbPointMassFilter{
+            Emrys::FixedStepModel{model, grid.restSpace(), 1.0},
+            Emrys::GridGaussianParams{grid, rest, covariance}
+        };
         auto fixedInParallel = fixed;
         fixed.propagate();
         fixedInParallel.propagate(std::execution::par);
@@ -290,8 +292,7 @@ TEST(Parallel, GridPropagationMatchesSequential)
     using Rest = std::remove_cvref_t<decltype(grid)>::RestSpace;
     auto sequential = Emrys::RbPointMassFilter{
         ConstantVelocity<Bias, Drift>{0.5},
-        grid,
-        GaussianParams<Rest>{Rest{}, Vector1{0.5}, Vector1{0.2}}
+        Emrys::GridGaussianParams{grid, GaussianParams<Rest>{Rest{}, Vector1{0.5}, Vector1{0.2}}, PerPointCovariance{}}
     };
     auto parallel = sequential;
     ASSERT_TRUE(sequential.propagate(1.0));

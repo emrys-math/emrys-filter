@@ -420,13 +420,16 @@ TEST(TimeSteps, RbFiltersTakeDurationsAndAdvanceByACount)
         GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Vector2d{4, 0.01}.asDiagonal().toDenseMatrix()};
     auto const grid =
         Emrys::regularGrid<Grid, Position>(Eigen::Vector2d{-1.75, -1.75}, Eigen::Vector2d{0.5, 0.5}, {8, 8});
-    auto cells = Emrys::RbPointMassFilter{restModel, grid, rest};
-    auto cellsInMilliseconds = Emrys::RbPointMassFilter{restModel, grid, rest};
+    auto cells = Emrys::RbPointMassFilter{restModel, Emrys::GridGaussianParams{grid, rest}};
+    auto cellsInMilliseconds = Emrys::RbPointMassFilter{restModel, Emrys::GridGaussianParams{grid, rest}};
     cells.propagate(timeStep);
     cellsInMilliseconds.propagate(timeStepInMilliseconds);
     expectSameGaussian(cellsInMilliseconds.state().conditional(5), cells.state().conditional(5));
 
-    auto steppedCells = Emrys::RbPointMassFilter{FixedStepModel{restModel, grid.restSpace(), timeStep}, grid, rest};
+    auto steppedCells = Emrys::RbPointMassFilter{
+        FixedStepModel{restModel, grid.restSpace(), timeStep},
+        Emrys::GridGaussianParams{grid, rest}
+    };
     auto countedCells = steppedCells;
     steppedCells.propagate();
     steppedCells.propagate();

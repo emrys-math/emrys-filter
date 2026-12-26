@@ -153,8 +153,7 @@ TEST(GridPropagation, MergesTheRestByHand)
     double const dt = 0.7;
     auto filter = RbPointMassFilter{
         ConstantVelocity<Place, Rate>{q},
-        grid,
-        GaussianParams<Rest>{Rest{}, Vector1{0.4}, Vector1{0.9}}
+        Emrys::GridGaussianParams{grid, GaussianParams<Rest>{Rest{}, Vector1{0.4}, Vector1{0.9}}, PerPointCovariance{}}
     };
     // A fix of the rate plus the place squared gives each cell a rate of its own, and a gain that differs with it.
     auto const curved = Emrys::measurementModel(
@@ -239,8 +238,9 @@ TEST(GridPropagation, RbPointMassMatchesTheKalmanFilter)
     auto const places = makePlaces<Track>(30);
     using Rest = std::remove_cvref_t<decltype(places)>::RestSpace;
     auto const rate = GaussianParams<Rest>{Rest{}, Vector1{0.8}, Vector1{0.04}};
-    auto grid = RbPointMassFilter{model, places, rate};
-    auto fixed = RbPointMassFilter{Emrys::fixedStep(model, 1.0), places, rate};
+    auto grid = RbPointMassFilter{model, Emrys::GridGaussianParams{places, rate, PerPointCovariance{}}};
+    auto fixed =
+        RbPointMassFilter{Emrys::fixedStep(model, 1.0), Emrys::GridGaussianParams{places, rate, PerPointCovariance{}}};
     weightByNormal(grid.state(), -1.0, 1.0);
     weightByNormal(fixed.state(), -1.0, 1.0);
     auto kalman = KalmanFilter{
@@ -295,9 +295,11 @@ TEST(GridPropagation, TakesASureInput)
     using Rest = std::remove_cvref_t<decltype(places)>::RestSpace;
     auto filter = RbPointMassFilter{
         pushed,
-        places,
-        GaussianParams<Rest>{Rest{}, Vector1{0.5}, Vector1{0.1}},
-        PerPointCovariance{},
+        Emrys::GridGaussianParams{
+            places,
+            GaussianParams<Rest>{Rest{}, Vector1{0.5}, Vector1{0.1}},
+            PerPointCovariance{}
+        },
         methods::unscented()
     };
     weightByNormal(filter.state(), 0.0, 0.5);
@@ -353,8 +355,11 @@ TEST(GridPropagation, FailsWithTheStateUnchanged)
     using Rest = std::remove_cvref_t<decltype(places)>::RestSpace;
     auto leaving = RbPointMassFilter{
         ConstantVelocity<Place, Rate>{0.5},
-        places,
-        GaussianParams<Rest>{Rest{}, Vector1{100.0}, Vector1{0.04}}
+        Emrys::GridGaussianParams{
+            places,
+            GaussianParams<Rest>{Rest{}, Vector1{100.0}, Vector1{0.04}},
+            PerPointCovariance{}
+        }
     };
     weightByNormal(leaving.state(), 0.0, 1.0);
     Eigen::ArrayXd const weights = leaving.state().logWeights();
@@ -373,16 +378,19 @@ TEST(GridPropagation, FailsWithTheStateUnchanged)
     EXPECT_EQ(noiseless.state().size(), 121);
 }
 
-// What the model writes says whether the block moves: a model of the rest alone keeps the shared covariance and a
-// propagate() that returns nothing, and a model of the whole state takes a covariance per cell. PointMassFilter deduces
-// its arguments with a model, a covariance form, a method, and an upkeep.
+// What the model writes says whether the block moves: propagate() returns nothing under a model of the rest alone, and
+// whether it succeeded under a model of the whole state. The state gives the filter its covariance form.
+// PointMassFilter deduces its arguments with a model, a covariance form, a method, and an upkeep.
 TEST(GridPropagation, DeducesFromWhatTheModelWrites)
 {
     auto const places = makePlaces<Track>();
     using Grid = std::remove_cvref_t<decltype(places)>;
     auto const rate = GaussianParams<Grid::RestSpace>{Grid::RestSpace{}, Vector1{0.0}, Vector1{1.0}};
-    auto still = RbPointMassFilter{RandomWalk<Rate>{0.1}, places, rate};
-    auto moving = RbPointMassFilter{ConstantVelocity<Place, Rate>{0.1}, places, rate};
+    auto still = RbPointMassFilter{RandomWalk<Rate>{0.1}, Emrys::GridGaussianParams{places, rate}};
+    auto moving = RbPointMassFilter{
+        ConstantVelocity<Place, Rate>{0.1},
+        Emrys::GridGaussianParams{places, rate, PerPointCovariance{}}
+    };
     static_assert(std::is_same_v<decltype(still)::StateType::CovarianceType, SharedCovariance>);
     static_assert(std::is_same_v<decltype(moving)::StateType::CovarianceType, PerPointCovariance>);
     static_assert(std::is_void_v<decltype(still.propagate(1.0))>);

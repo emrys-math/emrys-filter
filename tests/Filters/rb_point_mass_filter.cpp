@@ -136,7 +136,7 @@ void
 expectMatchesKalmanFiltersPerCell()
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), Covariance{}}};
     auto kalman = std::vector<KalmanFilter<Gaussian<Rest>, decltype(makeModel())>>{};
     for (Eigen::Index c = 0; c < grid.size(); ++c)
     {
@@ -204,7 +204,7 @@ void
 expectConsiderMatchesKalmanFiltersPerCell(Form const & form)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), Covariance{}}};
     auto kalman = std::vector<KalmanFilter<Gaussian<Rest>, decltype(makeModel())>>{};
     for (Eigen::Index c = 0; c < grid.size(); ++c)
     {
@@ -259,22 +259,22 @@ expectFixedStepMatchesTheStep()
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
     auto cached = Emrys::RbPointMassFilter{
         FixedStepModel{makeModel(), grid.restSpace(), timeStep},
-        grid,
-        initialRest(),
-        Covariance{}
+        Emrys::GridGaussianParams{grid, initialRest(), Covariance{}}
     };
     static_assert(std::is_same_v<typename decltype(cached)::MethodType, methods::Linearized>);
     auto unscented = Emrys::RbPointMassFilter{
         FixedStepModel{makeModel(), grid.restSpace(), timeStep, Emrys::methods::unscented<0.5>()},
-        grid,
-        initialRest(),
-        Covariance{}
+        Emrys::GridGaussianParams{grid, initialRest(), Covariance{}}
     };
     static_assert(std::is_same_v<typename decltype(unscented)::MethodType, Emrys::methods::Unscented<0.5>>);
     EXPECT_EQ(unscented.method().alpha, 0.5);
-    auto continuousCached = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
-    auto continuousUnscented =
-        RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}, Emrys::methods::unscented<0.5>()};
+    auto continuousCached =
+        RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), Covariance{}}};
+    auto continuousUnscented = RbPointMassFilter{
+        makeModel(),
+        Emrys::GridGaussianParams{grid, initialRest(), Covariance{}},
+        Emrys::methods::unscented<0.5>()
+    };
 
     auto const expectSame = [&](auto const & filter, auto const & expected, double tolerance) {
         Eigen::ArrayXd const probabilities = filter.state().toCategorical().logWeights().exp();
@@ -322,7 +322,8 @@ TEST(RbPointMassFilter, SharedCovarianceUsesTheMeasurementsForm)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
     auto const run = [&](auto const & form) {
-        auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), SharedCovariance{}};
+        auto filter =
+            RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), SharedCovariance{}}};
         auto const truth = Eigen::Vector2d{1.5, -2.0};
         for (int k = 0; k < 4; ++k)
         {
@@ -350,7 +351,7 @@ TEST(RbPointMassFilter, CollapsesOverCells)
     auto const centers = Eigen::Matrix<double, 2, 2>{{0, 10}, {0, 0}};
     Eigen::Matrix2d const c = Eigen::Vector2d{1.0 / 12, 1.0 / 12}.asDiagonal();
     auto const grid = pointGrid<State, Position>(centers, c);
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), PerPointCovariance{}};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), PerPointCovariance{}}};
     ASSERT_TRUE(filter.state().setWeights(Emrys::CategoricalParams{grid.cells(), Eigen::Array2d{0.25, 0.75}.log()}));
     auto const collapsed = filter.state().toDensity()->collapsed();
     EXPECT_TRUE(collapsed.mean().isApprox(Eigen::Vector4d{7.5, 0, 0.5, 0}, 1e-14));
@@ -372,7 +373,7 @@ TEST(RbPointMassFilter, LocalizesOnAFineGrid)
     auto rng = std::mt19937_64{3};
     auto normal = std::normal_distribution<double>{};
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-50, -50}, Eigen::Vector2d{1, 1}, {101, 101});
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest()};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest()}};
     static_assert(std::is_same_v<decltype(filter)::GridType, std::remove_const_t<decltype(grid)>>);
 
     auto const truth = Eigen::Vector2d{17.3, -8.6};
@@ -435,9 +436,7 @@ TEST(RbPointMassFilter, PerPointCovariancesFollowACellDependentJacobian)
     auto const grid = regularGrid<ScaledState, Position>(Eigen::Vector2d{-20, -20}, Eigen::Vector2d{1, 1}, {41, 41});
     auto filter = RbPointMassFilter{
         RandomWalk<Scale>{1e-8},
-        grid,
-        GaussianParams<Scale>{Scale{}, Vector1{0}, Vector1{1e-4}},
-        PerPointCovariance{}
+        Emrys::GridGaussianParams{grid, GaussianParams<Scale>{Scale{}, Vector1{0}, Vector1{1e-4}}, PerPointCovariance{}}
     };
     auto const truth = Eigen::Vector2d{6.2, -11.7};
     constexpr double scale = 0.004;
@@ -471,7 +470,7 @@ TEST(RbPointMassFilter, PerPointCovariancesFollowACellDependentJacobian)
 TEST(RbPointMassFilter, AGateRejectsCellsAMeasurementContradicts)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-20, 0}, Eigen::Vector2d{20, 1}, {3, 1});
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), PerPointCovariance{}};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), PerPointCovariance{}}};
     // The truth is at the middle cell; the outer cells are 20 m off, which the bias can't explain.
     double const z = rangeFrom(Eigen::Vector2d{0, 0}, 1, 0.5);
     auto const result = filter.update(makeRange(z, beacons[1]), reductions::gate(0.997));
@@ -551,7 +550,7 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
     static_assert(std::is_same_v<decltype(regular)::CellCovarianceType, PerPointCovariance>);
     EXPECT_EQ(regular.center(2), (Eigen::Vector2d{-3, 0}));
     EXPECT_EQ(regular.cellCovariance(1), covariances[1]);
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), PerPointCovariance{}};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), PerPointCovariance{}}};
 
     double const z = 60.0;
     auto const result = filter.update(makeRange(z, beacons[1], methods::linearized()));
@@ -577,7 +576,7 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
 
     // One covariance for every cell takes the same grid: the range is affine in the rest with one Jacobian, so
     // the shared update is each cell's own.
-    auto shared = RbPointMassFilter{makeModel(), grid, initialRest(), SharedCovariance{}};
+    auto shared = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), SharedCovariance{}}};
     auto const sharedResult = shared.update(makeRange(z, beacons[1], methods::linearized()));
     ASSERT_TRUE(sharedResult);
     EXPECT_TRUE(sharedResult->logLikelihoods().isApprox(result->logLikelihoods(), 1e-12));
@@ -608,7 +607,7 @@ void
 checkLikelihoodLeavesTheRest()
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-50, -50}, Eigen::Vector2d{5, 5}, {21, 21});
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), Covariance{}}};
     auto const truth = Eigen::Vector2d{17.3, -8.6};
     filter.propagate(timeStep);
     // A range to a beacon off the grid: the first beacon lies on a grid point, where the range is not
@@ -695,7 +694,7 @@ TEST(GridGaussian, ItsDensityChecksTheCells)
 TEST(GridGaussianDeathTest, ADensityReadAfterAStepFails)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-10, 5}, Eigen::Vector2d{2, 0.5}, {3, 4});
-    auto filter = RbPointMassFilter{makeModel(), grid, initialRest()};
+    auto filter = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest()}};
     auto const before = filter.state().toDensity();
     ASSERT_TRUE(before);
     EXPECT_DEATH(

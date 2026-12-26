@@ -303,8 +303,11 @@ TEST(FixedStepBinding, ParticleFiltersBindTheStepToTheSpaceTheyMove)
         GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Vector2d{4, 0.01}.asDiagonal().toDenseMatrix()};
     auto const grid =
         Emrys::regularGrid<Grid, Position>(Eigen::Vector2d{-1.75, -1.75}, Eigen::Vector2d{0.5, 0.5}, {8, 8});
-    auto cells = Emrys::RbPointMassFilter{Emrys::fixedStep(restModel, timeStep), grid, rest};
-    auto cellsByHand = Emrys::RbPointMassFilter{FixedStepModel{restModel, grid.restSpace(), timeStep}, grid, rest};
+    auto cells = Emrys::RbPointMassFilter{Emrys::fixedStep(restModel, timeStep), Emrys::GridGaussianParams{grid, rest}};
+    auto cellsByHand = Emrys::RbPointMassFilter{
+        FixedStepModel{restModel, grid.restSpace(), timeStep},
+        Emrys::GridGaussianParams{grid, rest}
+    };
     static_assert(std::is_same_v<decltype(cells), decltype(cellsByHand)>);
     cells.propagate();
     cellsByHand.propagate();

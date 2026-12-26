@@ -51,7 +51,7 @@ void
 expectMatchesTheGridFilter()
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
-    auto cells = RbPointMassFilter{makeModel(), grid, initialRest(), Covariance{}};
+    auto cells = RbPointMassFilter{makeModel(), Emrys::GridGaussianParams{grid, initialRest(), Covariance{}}};
     auto particles = RbParticleFilter{makeModel(), particlesAt<Covariance>(cells.state())};
     auto rng = std::mt19937_64{1};
     auto const truth = Eigen::Vector2d{1.5, -2.0};

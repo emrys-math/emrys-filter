@@ -484,7 +484,7 @@ TEST(Printing, EveryOtherFilterNamesItselfAndNestsItsState)
     auto const grid = Emrys::regularGrid<Whole, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
     auto const rest = GaussianParams<Rest>{Rest{}, Eigen::Vector2d{0.5, 0}, Eigen::Matrix2d{{4, 0}, {0, 0.01}}};
     expectNamed(
-        Emrys::RbPointMassFilter{ConstantVelocity<Bias, Drift>{0.01}, grid, rest},
+        Emrys::RbPointMassFilter{ConstantVelocity<Bias, Drift>{0.01}, Emrys::GridGaussianParams{grid, rest}},
         "Rao-Blackwellized point-mass filter"
     );
     auto const wholeGrid =

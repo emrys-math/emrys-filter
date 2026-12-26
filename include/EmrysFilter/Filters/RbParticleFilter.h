@@ -200,10 +200,7 @@ private:
  * change. update() updates each particle as ImmRecursion::update(state, measurement, given,
  * policy) does and multiplies its weight by \f$ p(z \mid i) = \sum_m P(m \mid i) \, p(z \mid m, i) \f$,
  * so noise by mode axis (ModeNoise) updates each mode with the component its value names, as in
- * an ImmFilter. The covariance form is then PerPointCovariance, and the particles' steps share
- * the recursion's scratch, so they run one at a time: propagate() and update() take Sequential
- * alone, except an update by a likelihood alone, which leaves the hybrids as they were.
- * state().modes() sums the particles' modes.
+ * an ImmFilter. The covariance form is then PerPointCovariance. state().modes() sums the particles' modes.
  *
  * The sampled block is static when the process model's writes() name every block of the
  * fixed-size state but the sampled one, as for a parameter the dynamics read and never change.
@@ -298,18 +295,6 @@ class RbParticleFilter
     );
 
     using RestSpace = typename internal::BlockSplit<Space_, Path_>::RestSpace;  ///< the rest of the state
-
-    /** A compile-time error unless the particles' steps may run under \a P. */
-    template <typename P>
-    static constexpr void
-    assertParticlesRunUnder()
-    {
-        static_assert(
-            !Switching || internal::isSequential<P>,
-            "a particle's IMM step writes the recursion's scratch, so the particles of a hybrid state run in "
-            "order: pass Sequential"
-        );
-    }
 
     static_assert(
         internal::propagatesBy<Model_, Method_>,
@@ -458,7 +443,7 @@ public:
      * on the sampled block with \a rng, and conditions the rest on it. The weights are unchanged.
      *
      * The draws are taken first, one standard normal vector per particle. With a hybrid per
-     * particle, each particle then draws its mode with one uniform draw, in order.
+     * particle, one uniform draw per particle follows, in order, by which each draws its mode.
      *
      * \returns nothing; with a hybrid per particle, a \c std::expected with NotPositiveDefinite if
      * a mode the chain reaches propagates the sampled block with a covariance that is not positive
@@ -475,7 +460,7 @@ public:
     /** propagate(dt, rng, inputs...) under \a policy: the draws are taken first, as the sequential
      * propagation takes them, and each particle and its %Gaussian then move as a for-each, so the
      * result is Sequential's (see \ref Execution). The process model's propagate() then runs for
-     * several particles at once. Hybrid particles take Sequential alone.
+     * several particles at once.
      */
     template <ExecutionPolicy P, std::uniform_random_bit_generator G, typename... Inputs>
         requires(!isFixedStep<Model_>)
@@ -485,9 +470,8 @@ public:
         Scalar_ const step = internal::toScalarTime<Scalar_>(dt);
         if constexpr (Switching)
         {
-            assertParticlesRunUnder<P>();
             auto const chainOverStep = m_steps.model().transition(step);
-            return moveHybridParticles(rng, chainOverStep, modesOverInterval(step, inputs...));
+            return moveHybridParticles(policy, rng, chainOverStep, modesOverInterval(step, inputs...));
         }
         else
         {
@@ -522,8 +506,7 @@ public:
         internal::rejectTimeStep<Inputs...>();
         if constexpr (Switching)
         {
-            assertParticlesRunUnder<P>();
-            return moveHybridParticles(rng, m_steps.model().transition(), modesOverFixedStep(inputs...));
+            return moveHybridParticles(policy, rng, m_steps.model().transition(), modesOverFixedStep(inputs...));
         }
         else
         {
@@ -601,7 +584,7 @@ public:
      * unchanged (decisions.md [update-outcomes]), or, if a particle's update failed, as one whose innovation covariance
      * is not positive definite does, its error, either with the state unchanged (decisions.md [innovation-cholesky],
      * [update-outcomes]), or with a hybrid per particle, which is updated where it is, with the particles before the
-     * failed one updated and the weights as they were
+     * failed one, or under a policy other than Sequential some of the others, updated and the weights as they were
      */
     template <internal::WeighsPointsOrModes M>
     [[nodiscard]] std::expected<UpdateType, NumericError>
@@ -775,10 +758,13 @@ public:
             // Each mode's measurement holds its own noise component, so the recursion resolves it.
             return updateParticles(
                 std::forward<P>(executionPolicy),
-                m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount()),
-                [&](auto & hybrid, auto const & sampled, auto & one) {
+                [&] {
+                    return m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount());
+                },
+                [&](auto & hybrid, auto const & sampled, auto & scratch, auto & one) {
                     using Value = std::remove_cvref_t<decltype(sampled)>;
-                    return m_steps.update(
+                    return m_steps.updateWith(
+                        scratch,
                         hybrid,
                         measurement,
                         GivenBlock<Space_, Path_, Value>{m_state.space(), sampled},
@@ -794,9 +780,11 @@ public:
             auto const f = internal::BlockGivenMeasurement<Scalar_, Space_, Path_, M>{m_state.space(), measurement};
             return updateParticles(
                 std::forward<P>(executionPolicy),
-                m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount()),
-                [&](auto & hybrid, auto const & sampled, auto & one) {
-                    return m_steps.updateGiven(hybrid, f, sampled, reducing, one);
+                [&] {
+                    return m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount());
+                },
+                [&](auto & hybrid, auto const & sampled, auto & scratch, auto & one) {
+                    return m_steps.updateGivenWith(scratch, hybrid, f, sampled, reducing, one);
                 },
                 result
             );
@@ -882,7 +870,7 @@ public:
 
     /** step(dt, measurement, rng, inputs...) under \a policy: every particle's draws are taken
      * first, in order, and the particles then move as a for-each, so the result is Sequential's
-     * (see \ref Execution). Hybrid particles take Sequential alone.
+     * (see \ref Execution).
      */
     template <
         ExecutionPolicy P,
@@ -1414,10 +1402,10 @@ private:
      * carries one and the filter's otherwise [switching-models], process noise, whole state's step,
      * and uncertain inputs.
      *
-     * The standard normal draws are taken first, one vector per particle. Then, particle by
-     * particle, each mode's component is mixed through the chain as ImmRecursion::propagate() mixes it,
-     * a mode is drawn from the propagated mode probabilities with one uniform draw, and the whole
-     * state is propagated given the particle through each mode's model, the drawn mode's first. The
+     * The standard normal draws are taken first, one vector per particle, and then one uniform draw per particle. Then,
+     * the particles a for-each under \a policy, each mode's component is mixed through the chain as
+     * ImmRecursion::propagate() mixes it, a mode is drawn from the propagated mode probabilities with the uniform draw,
+     * and the whole state is propagated given the particle through each mode's model, the drawn mode's first. The
      * particle's new value is drawn from the drawn mode's propagation, every mode's %Gaussian over the
      * rest is conditioned on it, and every mode's probability is multiplied by the density of the
      * draw under that mode's propagation. The new hybrids are built in the posterior store and swapped
@@ -1434,9 +1422,17 @@ private:
      * with a covariance that is not positive definite, or its update leaves one, or the error of a
      * mode's update, with the state unchanged
      */
-    template <bool Guided = false, bool Commit = true, typename G, typename Chain, typename StepOf, typename M = int>
+    template <
+        bool Guided = false,
+        bool Commit = true,
+        typename P,
+        typename G,
+        typename Chain,
+        typename StepOf,
+        typename M = int>
     [[nodiscard]] std::expected<void, NumericError>
     moveHybridParticles(
+        P && policy,
         G & rng,
         Chain const & chain,
         StepOf const & stepOf,
@@ -1472,18 +1468,23 @@ private:
         // Under the identity chain, each mode starts from its own component, as ImmRecursion's does.
         bool const mixes = !transitions.isIdentity(Scalar_(0));
         Eigen::Index const modes = modeCount();
-        auto logMixing = internal::uninitialized<typename ModesType::ArrayType>();
-        logMixing.resize(modes);
-        auto logLikelihoods = internal::uninitialized<typename ModesType::ArrayType>();
-        logLikelihoods.resize(modes);
-        auto logProposals = internal::uninitialized<typename ModesType::ArrayType>();
-        logProposals.resize(modes);
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
         m_ratios.resize(std::size_t(count));
         m_lookAheads.resize(std::size_t(count));
         auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
+        auto uniforms = Eigen::Map<Weights>{m_lookAheads.data(), count};
+        auto uniform = std::uniform_real_distribution<Scalar_>{};
         for (Eigen::Index i = 0; i < count; ++i)
         {
+            uniforms(i) = uniform(rng);
+        }
+        auto failure = internal::FirstError{};
+        // Moves particle i, with room for a value per mode of each kind.
+        using ModeArray = typename ModesType::ArrayType;
+        auto const moveOne = [&](Eigen::Index i,
+                                 ModeArray & logMixing,
+                                 ModeArray & logLikelihoods,
+                                 [[maybe_unused]] ModeArray & logProposals) {
             auto const & prior = m_state.m_conditionals.conditional(i);
             auto & posterior = m_posterior.conditional(i);
             SampledVector const sampled = m_state.particle(i);
@@ -1491,14 +1492,15 @@ private:
             auto const logTotal = propagatedModes.logTotalWeight();
             if (!logTotal)
             {
-                return std::unexpected{logTotal.error()};
+                failure.set(logTotal.error());
+                return;
             }
-            Eigen::Index const drawn = internal::drawIndex<Scalar_>(
+            Eigen::Index const drawn = internal::indexAt(
                 modes,
                 [&](Eigen::Index m) {
                     return Eigen::numext::exp(propagatedModes.logWeight(m) - *logTotal);
                 },
-                rng
+                uniforms(i)
             );
             logLikelihoods.setConstant(none);
             logProposals.setConstant(none);
@@ -1554,7 +1556,8 @@ private:
                         auto const updated = Emrys::update(propagated, *measurement);
                         if (!updated)
                         {
-                            return std::unexpected{updated.error()};
+                            failure.set(updated.error());
+                            return;
                         }
                         static_assert(
                             std::remove_cvref_t<decltype(*updated)>::BranchCount == 1,
@@ -1588,7 +1591,8 @@ private:
                             internal::sampledLogDensity(split, proposal.covarianceLower(), fromProposal);
                         if (!logProposal)
                         {
-                            return std::unexpected{logProposal.error()};
+                            failure.set(logProposal.error());
+                            return;
                         }
                         logProposals(j) = *logProposal;
                     }
@@ -1611,7 +1615,8 @@ private:
                     auto const logDensity = internal::sampledLogDensity(split, propagated.covarianceLower(), offset);
                     if (!logDensity)
                     {
-                        return std::unexpected{logDensity.error()};
+                        failure.set(logDensity.error());
+                        return;
                     }
                     logLikelihoods(j) = *logDensity;
                 }
@@ -1643,6 +1648,37 @@ private:
             [[maybe_unused]] auto const evidence = propagatedModes.update(logLikelihoods);
             EMRYS_FILTER_ASSERT(evidence && "the draw's mode has a density");
             posterior.setModes(std::move(propagatedModes));
+        };
+        auto const moveBatch = [&](Eigen::Index begin, Eigen::Index length) {
+            auto logMixing = internal::uninitialized<ModeArray>();
+            logMixing.resize(modes);
+            auto logLikelihoods = internal::uninitialized<ModeArray>();
+            logLikelihoods.resize(modes);
+            auto logProposals = internal::uninitialized<ModeArray>();
+            logProposals.resize(modes);
+            for (Eigen::Index i = begin; i < begin + length && !failure.failed(); ++i)
+            {
+                moveOne(i, logMixing, logLikelihoods, logProposals);
+            }
+        };
+        if constexpr (internal::isSequential<P>)
+        {
+            moveBatch(Eigen::Index{0}, count);
+        }
+        else
+        {
+            internal::forEachBatch(
+                std::forward<P>(policy),
+                count,
+                internal::hybridBatchSize,
+                [&](Eigen::Index begin, Eigen::Index length, Eigen::Index) {
+                    moveBatch(begin, length);
+                }
+            );
+        }
+        if (auto const result = failure.result(); !result)
+        {
+            return result;
         }
         if constexpr (Commit)
         {
@@ -1654,30 +1690,32 @@ private:
         return {};
     }
 
-    /** Updates each particle's hybrid where it is by \a updateOne(hybrid, sampled, oneResult), with
-     * \a oneResult reused from particle to particle, then reweights the particles by their
+    /** Updates each particle's hybrid where it is by \a updateOne(hybrid, sampled, scratch, oneResult), with a
+     * \a oneResult that \a emptyResult() makes and the particles reuse, the particles a for-each under \a policy, then
+     * reweights the particles by their
      * evidence as finish() does: the body of every hybrid update but one by a likelihood alone (see
      * internal::updateHybridsGiven()).
      *
-     * \returns nothing, or the first failed particle's error
+     * \returns nothing, or a failed particle's error, the first's under Sequential
      */
-    template <typename P, typename OneResult, typename UpdateOne, typename ResultAllocator>
+    template <typename P, typename EmptyResult, typename UpdateOne, typename ResultAllocator>
     [[nodiscard]] std::expected<void, NumericError>
     updateParticles(
         P && policy,
-        OneResult oneResult,
+        EmptyResult const & emptyResult,
         UpdateOne const & updateOne,
         RbParticleFilterUpdate<Scalar, ResultAllocator> & result
     )
     {
-        assertParticlesRunUnder<P>();
         // Each particle's hybrid is updated in place below, so a density of the state is stale.
         m_state.m_stamp.touchValues();
         auto const updated = internal::updateHybridsGiven(
+            policy,
+            m_steps,
             m_state.points(),
             m_state.m_conditionals,
             internal::PointLikelihoodsAccess::points(result),
-            oneResult,
+            emptyResult,
             updateOne
         );
         if (!updated)
@@ -2261,7 +2299,6 @@ private:
             !Auxiliary || !Switching,
             "an auxiliary step of hybrid particles is not supported: step() them, or propagate() and update()"
         );
-        assertParticlesRunUnder<P>();
         Scalar_ const infinity = Eigen::NumTraits<Scalar_>::infinity();
         m_recorded = false;
         if (auto const total = m_state.logTotalWeight(policy); !total)
@@ -2300,7 +2337,7 @@ private:
             if constexpr (Switching)
             {
                 return over([&](auto const & chain, auto const & stepOf) {
-                    return moveHybridParticles<Guided, false>(rng, chain, stepOf, &measurement);
+                    return moveHybridParticles<Guided, false>(policy, rng, chain, stepOf, &measurement);
                 });
             }
             else

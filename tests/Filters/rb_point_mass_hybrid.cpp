@@ -153,7 +153,7 @@ TEST(RbPointMassFilter, AnImmUpdateGivenABlockMatchesTheUpdateWithTheBlockKnown)
 TEST(RbPointMassFilter, HybridCellsMatchAnImmFilterPerCell)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
-    auto filter = RbPointMassFilter{makeChain(), makeMotion(), grid, initialHybrid()};
+    auto filter = RbPointMassFilter{makeChain(), makeMotion(), Emrys::GridGaussianParams{grid, initialHybrid()}};
     static_assert(std::is_same_v<decltype(filter)::StateType::CovarianceType, PerPointCovariance>);
     static_assert(std::is_same_v<decltype(filter)::ConditionalType, Emrys::HybridGaussianParams<Rest, Clock>>);
     auto imm = std::vector<decltype(Emrys::ImmFilter{makeChain(), makeMotion(), initialHybrid()})>{};
@@ -203,7 +203,7 @@ TEST(RbPointMassFilter, HybridCellsMatchAnImmFilterPerCell)
 TEST(GridGaussian, HoldsAHybridPerCell)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
-    auto filter = RbPointMassFilter{makeChain(), makeMotion(), grid, initialHybrid()};
+    auto filter = RbPointMassFilter{makeChain(), makeMotion(), Emrys::GridGaussianParams{grid, initialHybrid()}};
     filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(makeRange(30.0, beacons[0])));
     filter.propagate(timeStep);
@@ -238,8 +238,8 @@ expectSetStateReplacesTheState(Model const & model, Conditional const & conditio
 {
     auto const coarse = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{6, 8}, {2, 3});
     auto const fine = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
-    auto filter = RbPointMassFilter{model, coarse, conditional, covariance...};
-    auto reference = RbPointMassFilter{model, fine, conditional, covariance...};
+    auto filter = RbPointMassFilter{model, Emrys::GridGaussianParams{coarse, conditional, covariance...}};
+    auto reference = RbPointMassFilter{model, Emrys::GridGaussianParams{fine, conditional, covariance...}};
     auto const range = makeRange(rangeFrom(Eigen::Vector2d{1.5, -2.0}, 0, 1.0), beacons[0]);
     filter.propagate(timeStep);
     ASSERT_TRUE(filter.update(range));

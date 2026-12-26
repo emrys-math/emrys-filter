@@ -529,18 +529,15 @@ struct PruneToSizeRule
     }
 };
 
-/** \returns an index from zero to \a count, exclusive, drawn with probability \a weight(i), the
- * weights normalized: one uniform draw from \a rng against their running sum, which allocates
- * nothing, as a single draw from a distribution with weighted elements needs. Rounding that leaves
+/** \returns the index from zero to \a count, exclusive, at which the running sum of \a weight(i), the weights
+ * normalized, passes the uniform draw \a u from [0, 1): drawIndex() with the draw taken already. Rounding that leaves
  * the sum short of the draw gives the last index of positive weight.
  */
-template <typename Scalar, typename Weight, std::uniform_random_bit_generator G>
+template <typename Scalar, typename Weight>
 [[nodiscard]] Eigen::Index
-drawIndex(Eigen::Index count, Weight const & weight, G & rng)
+indexAt(Eigen::Index count, Weight const & weight, Scalar u)
 {
-    static_assert(std::floating_point<Scalar>, "sampling requires a standard floating-point scalar");
     EMRYS_FILTER_ASSERT(count > 0 && "draw from at least one element");
-    Scalar const u = std::uniform_real_distribution<Scalar>{}(rng);
     Scalar sum = 0;
     Eigen::Index last = 0;
     for (Eigen::Index i = 0; i < count; ++i)
@@ -557,6 +554,19 @@ drawIndex(Eigen::Index count, Weight const & weight, G & rng)
         }
     }
     return last;
+}
+
+/** \returns an index from zero to \a count, exclusive, drawn with probability \a weight(i), the
+ * weights normalized: one uniform draw from \a rng against their running sum, which allocates
+ * nothing, as a single draw from a distribution with weighted elements needs. Rounding that leaves
+ * the sum short of the draw gives the last index of positive weight.
+ */
+template <typename Scalar, typename Weight, std::uniform_random_bit_generator G>
+[[nodiscard]] Eigen::Index
+drawIndex(Eigen::Index count, Weight const & weight, G & rng)
+{
+    static_assert(std::floating_point<Scalar>, "sampling requires a standard floating-point scalar");
+    return indexAt(count, weight, std::uniform_real_distribution<Scalar>{}(rng));
 }
 
 }  // namespace internal

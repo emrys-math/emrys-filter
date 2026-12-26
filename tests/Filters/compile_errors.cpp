@@ -143,9 +143,11 @@ makeRbPointMassPerPoint()
     using Rest = std::remove_cvref_t<decltype(grid)>::RestSpace;
     return Emrys::RbPointMassFilter{
         Emrys::RandomWalk<Velocity>{0.1},
-        grid,
-        Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()},
-        Emrys::PerPointCovariance{}
+        Emrys::GridGaussianParams{
+            grid,
+            Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()},
+            Emrys::PerPointCovariance{}
+        }
     };
 }
 
@@ -275,9 +277,11 @@ rbPointMassMovesShared()
     using Rest = std::remove_cvref_t<decltype(grid)>::RestSpace;
     [[maybe_unused]] auto filter = Emrys::RbPointMassFilter{
         makeModel(),
-        grid,
-        Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()},
-        Emrys::SharedCovariance{}
+        Emrys::GridGaussianParams{
+            grid,
+            Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()},
+            Emrys::SharedCovariance{}
+        }
     };
 }
 #endif
@@ -760,10 +764,12 @@ rbPointMassHybridInParallel()
             Emrys::when<Cruise>(Emrys::RandomWalk<Velocity>{0.1}),
             Emrys::when<Turn>(Emrys::RandomWalk<Velocity>{1.0})
         ),
-        grid,
-        Emrys::HybridGaussianParams<Rest, Maneuver>{
-            Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.5, 0.5}),
-            Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+        Emrys::GridGaussianParams{
+            grid,
+            Emrys::HybridGaussianParams<Rest, Maneuver>{
+                Emrys::CategoricalParams<Maneuver>::fromWeights(Maneuver{}, Eigen::Vector2d{0.5, 0.5}),
+                Emrys::GaussianParams<Rest>{Rest{}, Eigen::Vector2d::Zero(), Eigen::Matrix2d::Identity()}
+            }
         }
     };
     filter.propagate(InOrder{}, 1.0);
@@ -1017,7 +1023,7 @@ kalmanTakesNoLikelihood()
 }
 #endif
 
-#if defined(RB_LIKELIHOOD_READS_THE_REST)  // static_assert: RbUpdate.h: logLikelihood() may read only the gridded or
+#if defined(RB_LIKELIHOOD_READS_THE_REST)  // static_assert: RbUpdate.h: logLikelihood() may read only the sampled
 [[maybe_unused]] void
 rbLikelihoodReadsTheRest()
 {

@@ -255,7 +255,7 @@ private:
  * the %Gaussian conditioned on the block at \f$ p_j \f$ (equations (23) and (24)), and the Gaussians that reach a cell
  * are merged into one with their mean and covariance (equations (25) and (26)). With nothing left %Gaussian
  * it is the propagation of \ref Bucy1971 "Bucy and Senne (1971)". The grid must be regular, as the sum gives every
- * cell the same volume, and the covariance PerPointCovariance, the default then, as the merge gives each cell its own.
+ * cell the same volume, and the covariance PerPointCovariance, as the merge gives each cell its own.
  * It has these limits:
  *
  * - The sum reads the block's density at the centers alone, so it needs \f$ S_c \f$ wide against the cells: a
@@ -302,9 +302,7 @@ private:
  * each cell as ImmRecursion::update(state, measurement, given, policy) does and multiplies each
  * cell's probability by \f$ p(z \mid c) = \sum_m P(m \mid c) \, p(z \mid m, c) \f$, so noise by
  * mode axis (ModeNoise) updates each mode with the component its value names, as in an ImmFilter.
- * The covariance form is then PerPointCovariance, and the cells' steps share the recursion's scratch,
- * so they run one at a time: propagate() and update() take Sequential alone, except an update by a
- * likelihood alone, which leaves the hybrids as they were. state().modes() sums the cells' modes.
+ * The covariance form is then PerPointCovariance. state().modes() sums the cells' modes.
  * No publication found states this form: it composes the IMM filter, given a cell's center, with
  * the Rao-Blackwellized point-mass filter, and is one of two exceptions to
  * [published-algorithms-only].
@@ -318,6 +316,9 @@ private:
  * not move, without its sum over cells [rb-point-mass]. The cell covariance about each center has no source and
  * is the other exception to [published-algorithms-only].
  *
+ * A cell starts as probable as any other, and GridGaussianParams::setWeights() gives a prior that is not uniform before
+ * the filter takes the state.
+ *
  * The state and the filter's scratch come from the grid's allocator (see \ref Allocation), and the
  * scratch is reused, so steps allocate nothing once one has run with as many live cells, except
  * that an update of hybrid cells allocates the IMM result it reuses from cell to cell.
@@ -325,7 +326,7 @@ private:
  * \code
  * using State = Composite<Position, ClockBias>;
  * auto const grid = regularGrid<State, Position>(first, spacing, {200, 200});
- * auto filter = RbPointMassFilter{RandomWalk<ClockBias>{0.01}, grid, initialBias};
+ * auto filter = RbPointMassFilter{RandomWalk<ClockBias>{0.01}, GridGaussianParams{grid, initialBias}};
  * filter.propagate(dt);
  * auto const updated = filter.update(range);  // reads Position and ClockBias
  * filter.state().marginal<GridAxis<Position, 0>>();
@@ -333,7 +334,10 @@ private:
  * upkeep::pruneBelow(1e-12)(filter.state());
  *
  * // A block that moves: the model writes the position and the velocity.
- * auto moving = RbPointMassFilter{ConstantVelocity<Position, Velocity>{q}, positions, initialVelocity};
+ * auto moving = RbPointMassFilter{
+ *     ConstantVelocity<Position, Velocity>{q},
+ *     GridGaussianParams{positions, initialVelocity, PerPointCovariance{}}
+ * };
  * if (!moving.propagate(dt)) { ... }   // no probability reached the grid: the state is unchanged
  * \endcode
  *
@@ -381,20 +385,8 @@ class RbPointMassFilter
     static_assert(
         !MovesBlock || WholeState || !Shared,
         "a process model that moves the sampled block merges the Gaussians that reach each cell, which gives each a "
-        "covariance of its own: pass PerPointCovariance (decisions.md [rb-point-mass])"
+        "covariance of its own: give the state PerPointCovariance (decisions.md [rb-point-mass])"
     );
-
-    /** A compile-time error unless the cells' steps may run under \a P. */
-    template <typename P>
-    static constexpr void
-    assertCellsRunUnder()
-    {
-        static_assert(
-            !Switching || internal::isSequential<P>,
-            "a cell's IMM step writes the recursion's scratch, so the cells of a hybrid grid run in order: pass "
-            "Sequential"
-        );
-    }
 
     static_assert(
         internal::propagatesBy<Model_, Method_>,
@@ -414,78 +406,32 @@ public:
     using ConditionalType = typename StateType::ConditionalType;  ///< a cell's distribution over the rest
     using allocator_type = typename StateType::allocator_type;    ///< the state's allocator
 
-    /** A filter with process model \a model over the rest of the state, points \a grid,
-     * \a conditional as every cell's %Gaussian over the rest, or its hybrid under a switching
-     * model, with every cell equally probable, propagation method \a method, which a fixed-step
-     * model carries instead, and upkeep \a upkeep, which maintain() runs. The model, the grid, and the
-     * covariance form are not deduced from here, so that the deduction guides below, which bind fixedStep()'s
-     * result to the space the model steps and tell a covariance form from a method, deduce the filter's arguments.
+    /** A filter with process model \a model over the rest of the state, or the whole state where it moves the sampled
+     * block, initial state \a state, propagation method \a method, which a fixed-step model carries instead, and
+     * upkeep \a upkeep, which maintain() runs. The state holds a hybrid per cell under a switching model, and
+     * PerPointCovariance where the model moves the block. Its scratch comes from the state's allocator. The model is
+     * not deduced from here, so that the deduction guides below, which bind fixedStep()'s result to the space the
+     * model steps, deduce the filter's arguments.
      */
     RbPointMassFilter(
         std::type_identity_t<Model_> model,
-        std::type_identity_t<Grid_> grid,
-        ConditionalType const & conditional,
-        std::type_identity_t<Covariance_> = {},
-        MethodFor<Model_, Method_> method = {}
+        StateType state,
+        MethodFor<Model_, Method_> method = {},
+        std::type_identity_t<Upkeep_> upkeep = {}
     )
-        : RbPointMassFilter{std::in_place, std::move(model), std::move(grid), conditional, std::move(method), Upkeep_{}}
+        requires(!std::is_same_v<Model_, NoProcessModel>)
+        : RbPointMassFilter{std::in_place, std::move(model), std::move(state), std::move(method), std::move(upkeep)}
     {}
 
-    /** As RbPointMassFilter(model, grid, conditional, covariance, method), with upkeep \a upkeep, which
-     * maintain() runs.
+    /** As RbPointMassFilter(model, state), with the default propagation method and upkeep \a upkeep, which maintain()
+     * runs.
      */
-    RbPointMassFilter(
-        std::type_identity_t<Model_> model,
-        std::type_identity_t<Grid_> grid,
-        ConditionalType const & conditional,
-        std::type_identity_t<Covariance_>,
-        MethodFor<Model_, Method_> method,
-        std::type_identity_t<Upkeep_> upkeep
-    )
+    RbPointMassFilter(std::type_identity_t<Model_> model, StateType state, std::type_identity_t<Upkeep_> upkeep)
+        requires(!std::same_as<Upkeep_, Emrys::upkeep::None> && !std::is_same_v<Model_, NoProcessModel>)
         : RbPointMassFilter{
               std::in_place,
               std::move(model),
-              std::move(grid),
-              conditional,
-              std::move(method),
-              std::move(upkeep)
-          }
-    {}
-
-    /** As RbPointMassFilter(model, grid, conditional), with upkeep \a upkeep, which maintain() runs. */
-    RbPointMassFilter(
-        std::type_identity_t<Model_> model,
-        std::type_identity_t<Grid_> grid,
-        ConditionalType const & conditional,
-        std::type_identity_t<Upkeep_> upkeep
-    )
-        requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
-        : RbPointMassFilter{
-              std::in_place,
-              std::move(model),
-              std::move(grid),
-              conditional,
-              MethodFor<Model_, Method_>{},
-              std::move(upkeep)
-          }
-    {}
-
-    /** As RbPointMassFilter(model, grid, conditional, covariance), with upkeep \a upkeep, which
-     * maintain() runs.
-     */
-    RbPointMassFilter(
-        std::type_identity_t<Model_> model,
-        std::type_identity_t<Grid_> grid,
-        ConditionalType const & conditional,
-        std::type_identity_t<Covariance_>,
-        std::type_identity_t<Upkeep_> upkeep
-    )
-        requires(!std::same_as<Upkeep_, Emrys::upkeep::None>)
-        : RbPointMassFilter{
-              std::in_place,
-              std::move(model),
-              std::move(grid),
-              conditional,
+              std::move(state),
               MethodFor<Model_, Method_>{},
               std::move(upkeep)
           }
@@ -493,15 +439,14 @@ public:
 
     /** As the constructor that takes a switching model, with the SwitchingModel of the chain \a chain on
      * the modes and the motion \a motion, one process model or a byMode() of them [by-mode]:
-     * <tt>RbPointMassFilter{chain, motion, grid, conditional}</tt>. The arguments after them are that constructor's.
+     * <tt>RbPointMassFilter{chain, motion, state}</tt>. The arguments after them are that constructor's.
      */
     template <typename Chain, typename Motion, typename... Rest>
         requires internal::isModeChain<Chain>
-    RbPointMassFilter(Chain chain, Motion motion, Grid_ grid, ConditionalType const & conditional, Rest &&... rest)
+    RbPointMassFilter(Chain chain, Motion motion, StateType state, Rest &&... rest)
         : RbPointMassFilter{
               Model_(SwitchingModel{std::move(chain), std::move(motion)}),
-              std::move(grid),
-              conditional,
+              std::move(state),
               std::forward<Rest>(rest)...
           }
     {}
@@ -719,8 +664,8 @@ public:
 
     /** propagate(dt, inputs...) under \a policy, a for-each over the live cells, so the result is
      * Sequential's (see \ref Execution). The process model's function then runs for several
-     * cells at once. A PointMassFilter without a process model has nothing to move.
-     * Hybrid cells take Sequential alone.
+     * cells at once, and with a hybrid per cell its allocator is called from several threads. A PointMassFilter
+     * without a process model has nothing to move.
      */
     template <ExecutionPolicy P, typename... Inputs>
         requires(!isFixedStep<Model_> && !MovesBlock)
@@ -730,12 +675,10 @@ public:
         [[maybe_unused]] Scalar const step = internal::toScalarTime<Scalar>(dt);
         if constexpr (Switching)
         {
-            assertCellsRunUnder<P>();
-            m_state.m_stamp.touchValues();
-            for (Eigen::Index i = 0; i < m_state.size(); ++i)
-            {
-                m_steps.propagate(m_state.m_conditionals.conditional(i), step, inputs...);
-            }
+            auto const chainOverStep = m_steps.model().transition(step);
+            moveHybrids(std::forward<P>(policy), [&](auto & hybrid, auto & scratch) {
+                m_steps.propagateWith(scratch, hybrid, chainOverStep, step, inputs...);
+            });
         }
         else if constexpr (StagesPropagation<Inputs...>)
         {
@@ -786,12 +729,9 @@ public:
         internal::rejectTimeStep<Inputs...>();
         if constexpr (Switching)
         {
-            assertCellsRunUnder<P>();
-            m_state.m_stamp.touchValues();
-            for (Eigen::Index i = 0; i < m_state.size(); ++i)
-            {
-                m_steps.propagate(m_state.m_conditionals.conditional(i), inputs...);
-            }
+            moveHybrids(std::forward<P>(policy), [&](auto & hybrid, auto & scratch) {
+                m_steps.propagateWith(scratch, hybrid, inputs...);
+            });
         }
         else if constexpr (StagesPropagation<Inputs...>)
         {
@@ -863,7 +803,8 @@ public:
      * with the state unchanged (decisions.md [update-outcomes]), or, if a cell's update failed, as one whose innovation
      * covariance is not positive definite does, its error (decisions.md [innovation-cholesky]), with the state
      * unchanged, or with a hybrid per cell, which is updated where it is, with the cells before the
-     * failed one updated and the probabilities as they were [update-outcomes]
+     * failed one, or under a policy other than Sequential some of the others, updated and the probabilities as they
+     * were [update-outcomes]
      */
     template <internal::WeighsPointsOrModes M>
     [[nodiscard]] std::expected<UpdateType, NumericError>
@@ -1036,10 +977,13 @@ public:
             using PathType = typename Grid_::PathType;
             return updateCells(
                 std::forward<P>(executionPolicy),
-                m_steps.template emptyGivenUpdate<M, SpaceType, PathType>(get_allocator(), modeCount()),
-                [&](auto & cell, auto const & sampled, auto & cellResult) {
+                [&] {
+                    return m_steps.template emptyGivenUpdate<M, SpaceType, PathType>(get_allocator(), modeCount());
+                },
+                [&](auto & cell, auto const & sampled, auto & scratch, auto & cellResult) {
                     using Value = std::remove_cvref_t<decltype(sampled)>;
-                    return m_steps.update(
+                    return m_steps.updateWith(
+                        scratch,
                         cell,
                         measurement,
                         GivenBlock<SpaceType, PathType, Value>{m_state.grid().space(), sampled},
@@ -1052,15 +996,16 @@ public:
         }
         else if constexpr (Switching)
         {
-            auto const f = internal::BlockGivenMeasurement<Scalar, SpaceType, typename Grid_::PathType, M>{
-                m_state.grid().space(),
-                measurement
-            };
+            using PathType = typename Grid_::PathType;
+            auto const f =
+                internal::BlockGivenMeasurement<Scalar, SpaceType, PathType, M>{m_state.grid().space(), measurement};
             return updateCells(
                 std::forward<P>(executionPolicy),
-                m_steps.template emptyGivenUpdate<M, SpaceType, typename Grid_::PathType>(get_allocator(), modeCount()),
-                [&](auto & cell, auto const & sampled, auto & cellResult) {
-                    return m_steps.updateGiven(cell, f, sampled, reducing, cellResult);
+                [&] {
+                    return m_steps.template emptyGivenUpdate<M, SpaceType, PathType>(get_allocator(), modeCount());
+                },
+                [&](auto & cell, auto const & sampled, auto & scratch, auto & cellResult) {
+                    return m_steps.updateGivenWith(scratch, cell, f, sampled, reducing, cellResult);
                 },
                 result
             );
@@ -1088,20 +1033,19 @@ public:
 protected:
 
     /** The constructor the public ones that take a model, and PointMassFilter's, forward to: each argument by rvalue
-     * reference, so that the model and the grid move once, from the public constructor's parameters into the filter
+     * reference, so that the model and the state move once, from the public constructor's parameters into the filter
      * (decisions.md [moved-models]).
      */
     RbPointMassFilter(
         std::in_place_t,
         Model_ && model,
-        Grid_ && grid,
-        ConditionalType const & conditional,
+        StateType && state,
         MethodFor<Model_, Method_> && method,
         Upkeep_ && upkeep
     )
         : UpkeepBase{std::move(upkeep)}
-        , m_steps{std::move(model), std::move(method), grid.get_allocator()}
-        , m_state{std::move(grid), conditional}
+        , m_steps{std::move(model), std::move(method), state.get_allocator()}
+        , m_state{std::move(state)}
         , m_posterior{m_state.m_conditionals, m_state.get_allocator()}
     {
         assertModelPartitions(m_state);
@@ -1146,33 +1090,56 @@ private:
         return m_steps.modeSpace().cardinality();
     }
 
-    /** Updates each live cell's hybrid where it is by \a updateCell(cell, sampled, cellResult), with
-     * the cell's center as \a sampled and \a cellResult reused from cell to cell, then
+    /** Moves each live cell's hybrid where it is by \a moveCell(hybrid, scratch), the cells a for-each under
+     * \a policy in batches, each with the scratch its steps write (internal::forEachHybridBatch()).
+     */
+    template <typename P, typename MoveCell>
+    void
+    moveHybrids(P && policy, MoveCell const & moveCell)
+    {
+        m_state.m_stamp.touchValues();
+        internal::forEachHybridBatch(
+            std::forward<P>(policy),
+            m_state.size(),
+            m_steps,
+            [&](Eigen::Index begin, Eigen::Index length, auto & scratch) {
+                for (Eigen::Index i = begin; i < begin + length; ++i)
+                {
+                    moveCell(m_state.m_conditionals.conditional(i), scratch);
+                }
+            }
+        );
+    }
+
+    /** Updates each live cell's hybrid where it is by \a updateCell(cell, sampled, scratch, cellResult), with
+     * the cell's center as \a sampled and a \a cellResult that \a emptyResult() makes and the cells reuse (see
+     * internal::updateHybridsGiven()), the cells a for-each under \a policy, then
      * reweights the cells by their evidence as finish() does. A cell no mode accepts keeps its
      * hybrid, which the recursion leaves as it was, and gets likelihood zero, so a measurement no
      * cell accepts leaves the state as it was. Nothing is copied to undo a failure (decisions.md
-     * [update-outcomes]): a cell whose update fails keeps its hybrid, and the cells before it keep
+     * [update-outcomes]): a cell whose update fails keeps its hybrid, and the cells updated before it keep
      * theirs updated, with the probabilities as they were.
      *
-     * \returns nothing, or the first failed cell's error
+     * \returns nothing, or a failed cell's error, the first's under Sequential
      */
-    template <typename P, typename CellResult, typename UpdateCell, typename ResultAllocator>
+    template <typename P, typename EmptyResult, typename UpdateCell, typename ResultAllocator>
     [[nodiscard]] std::expected<void, NumericError>
     updateCells(
         P && policy,
-        CellResult cellResult,
+        EmptyResult const & emptyResult,
         UpdateCell const & updateCell,
         RbPointMassFilterUpdate<Scalar, ResultAllocator> & result
     )
     {
-        assertCellsRunUnder<P>();
         // Each cell's hybrid is updated in place below, so a density of the state is stale.
         m_state.m_stamp.touchValues();
         auto const updated = internal::updateHybridsGiven(
+            policy,
+            m_steps,
             m_state.points(),
             m_state.m_conditionals,
             internal::PointLikelihoodsAccess::points(result),
-            cellResult,
+            emptyResult,
             updateCell
         );
         if (!updated)
@@ -1615,18 +1582,17 @@ concept GridUpkeepArgument =
 }  // namespace internal
 
 /// \cond DEDUCTION_GUIDES
-// The method argument's type depends on the model, so it is deduced here; the parameters are in
-// the class's order. An upkeep, given last, is told from a covariance form or a method by its type.
+// The method argument's type depends on the model, so it is deduced here; the parameters are in the class's order, and
+// the state's component follows from the model, so it is not carried over. An upkeep, given last, is told from a
+// method by its type.
 template <
     typename Grid_,
     typename Model_,
-    typename Covariance_ = internal::GridCovarianceFor<Grid_, Model_>,
+    typename Covariance_,
     typename Method_ = DefaultMethodFor<Model_>,
-    typename Conditional>
-    requires(
-        internal::isPointGrid<Grid_> && !internal::GridUpkeepArgument<Covariance_> && !internal::UpkeepArgument<Method_>
-    )
-RbPointMassFilter(Model_, Grid_, Conditional, Covariance_ = {}, Method_ = {}) -> RbPointMassFilter<
+    typename Component_>
+    requires(!internal::UpkeepArgument<Method_>)
+RbPointMassFilter(Model_, GridGaussianParams<Grid_, Covariance_, Component_>, Method_ = {}) -> RbPointMassFilter<
     Grid_,
     internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
     Covariance_,
@@ -1636,85 +1602,32 @@ template <
     typename Grid_,
     typename Chain,
     typename Motion,
-    typename Covariance_ = internal::PointCovarianceFor<internal::SwitchingModelOf<Chain, Motion>>,
+    typename Covariance_,
     typename Method_ = DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
-    typename Conditional>
-    requires(
-        internal::isModeChain<Chain>
-        && (!internal::GridUpkeepArgument<Covariance_> && !internal::UpkeepArgument<Method_>)
-    )
-RbPointMassFilter(Chain, Motion, Grid_, Conditional, Covariance_ = {}, Method_ = {}) -> RbPointMassFilter<
+    typename Component_>
+    requires(internal::isModeChain<Chain> && !internal::UpkeepArgument<Method_>)
+RbPointMassFilter(Chain, Motion, GridGaussianParams<Grid_, Covariance_, Component_>, Method_ = {}) -> RbPointMassFilter<
     Grid_,
     internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
     Covariance_,
     Method_>;
 
-template <
-    typename Grid_,
-    typename Model_,
-    typename Covariance_ = internal::GridCovarianceFor<Grid_, Model_>,
-    typename Method_ = DefaultMethodFor<Model_>,
-    typename Upkeep_,
-    typename Conditional>
-    requires(internal::isPointGrid<Grid_> && internal::GridUpkeepArgument<Upkeep_>)
-RbPointMassFilter(Model_, Grid_, Conditional, Upkeep_) -> RbPointMassFilter<
+template <typename Grid_, typename Model_, typename Covariance_, typename Upkeep_, typename Component_>
+    requires(internal::UpkeepArgument<Upkeep_>)
+RbPointMassFilter(Model_, GridGaussianParams<Grid_, Covariance_, Component_>, Upkeep_) -> RbPointMassFilter<
     Grid_,
     internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
     Covariance_,
-    Method_,
+    DefaultMethodFor<Model_>,
     Upkeep_>;
 
-template <
-    typename Grid_,
-    typename Chain,
-    typename Motion,
-    typename Covariance_ = internal::PointCovarianceFor<internal::SwitchingModelOf<Chain, Motion>>,
-    typename Method_ = DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
-    typename Upkeep_,
-    typename Conditional>
-    requires(internal::isModeChain<Chain> && (internal::GridUpkeepArgument<Upkeep_>))
-RbPointMassFilter(Chain, Motion, Grid_, Conditional, Upkeep_) -> RbPointMassFilter<
+template <typename Grid_, typename Chain, typename Motion, typename Covariance_, typename Upkeep_, typename Component_>
+    requires(internal::isModeChain<Chain> && internal::UpkeepArgument<Upkeep_>)
+RbPointMassFilter(Chain, Motion, GridGaussianParams<Grid_, Covariance_, Component_>, Upkeep_) -> RbPointMassFilter<
     Grid_,
     internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
     Covariance_,
-    Method_,
-    Upkeep_>;
-
-template <
-    typename Grid_,
-    typename Model_,
-    typename Covariance_,
-    typename Method_ = DefaultMethodFor<Model_>,
-    typename Upkeep_,
-    typename Conditional>
-    requires(
-        internal::isPointGrid<Grid_> && !internal::GridUpkeepArgument<Covariance_>
-        && internal::GridUpkeepArgument<Upkeep_>
-    )
-RbPointMassFilter(Model_, Grid_, Conditional, Covariance_, Upkeep_) -> RbPointMassFilter<
-    Grid_,
-    internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
-    Covariance_,
-    Method_,
-    Upkeep_>;
-
-template <
-    typename Grid_,
-    typename Chain,
-    typename Motion,
-    typename Covariance_,
-    typename Method_ = DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
-    typename Upkeep_,
-    typename Conditional>
-    requires(
-        internal::isModeChain<Chain>
-        && (!internal::GridUpkeepArgument<Covariance_> && internal::GridUpkeepArgument<Upkeep_>)
-    )
-RbPointMassFilter(Chain, Motion, Grid_, Conditional, Covariance_, Upkeep_) -> RbPointMassFilter<
-    Grid_,
-    internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
-    Covariance_,
-    Method_,
+    DefaultMethodFor<internal::SwitchingModelOf<Chain, Motion>>,
     Upkeep_>;
 
 template <
@@ -1723,9 +1636,9 @@ template <
     typename Covariance_,
     typename Method_,
     typename Upkeep_,
-    typename Conditional>
-    requires internal::isPointGrid<Grid_>
-RbPointMassFilter(Model_, Grid_, Conditional, Covariance_, Method_, Upkeep_) -> RbPointMassFilter<
+    typename Component_>
+    requires(internal::UpkeepArgument<Upkeep_>)
+RbPointMassFilter(Model_, GridGaussianParams<Grid_, Covariance_, Component_>, Method_, Upkeep_) -> RbPointMassFilter<
     Grid_,
     internal::BoundStep<Model_, internal::GridStepSpace<Grid_, Model_>, typename Grid_::Scalar>,
     Covariance_,
@@ -1739,14 +1652,16 @@ template <
     typename Covariance_,
     typename Method_,
     typename Upkeep_,
-    typename Conditional>
-    requires internal::isModeChain<Chain>
-RbPointMassFilter(Chain, Motion, Grid_, Conditional, Covariance_, Method_, Upkeep_) -> RbPointMassFilter<
-    Grid_,
-    internal::BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
-    Covariance_,
-    Method_,
-    Upkeep_>;
+    typename Component_>
+    requires(internal::isModeChain<Chain> && internal::UpkeepArgument<Upkeep_>)
+RbPointMassFilter(Chain, Motion, GridGaussianParams<Grid_, Covariance_, Component_>, Method_, Upkeep_)
+    -> RbPointMassFilter<
+        Grid_,
+        internal::
+            BoundStep<internal::SwitchingModelOf<Chain, Motion>, typename Grid_::RestSpace, typename Grid_::Scalar>,
+        Covariance_,
+        Method_,
+        Upkeep_>;
 
 // A grid alone, over the whole state.
 template <typename Grid_, typename Covariance_ = SharedCovariance>
@@ -1875,8 +1790,7 @@ public:
         : Base{
               std::in_place,
               std::move(model),
-              std::move(grid),
-              typename Base::ConditionalType{},
+              typename Base::StateType{std::move(grid), typename Base::ConditionalType{}},
               std::move(method),
               std::move(upkeep)
           }
