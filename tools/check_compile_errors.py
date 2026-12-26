@@ -11,8 +11,10 @@ naming its claim (tests/compile_errors.cmake runs it):
     // constraint: <header>: <concept>    a function of <header> constrained by <concept> refuses a misuse
 
 A constraint is not a claim the headers make, so it needs no case; a case of one must name a
-concept that <header> uses. A message repeated within one header is one claim. Prints the claims with no case and the cases
-that name no claim, then the counts; exit status 1 when there is either.
+concept that <header> uses. A message repeated within one header is one claim. A case's name is used
+once in its file, since GCC's and MSVC's builds make a test of each by its name. Prints the claims with
+no case, the cases that name no claim, and the repeated names, then the counts; exit status 1 when there
+is any.
 """
 import collections
 import pathlib
@@ -119,13 +121,13 @@ def claims():
 
 
 def cases():
-    """Yields the location, kind, header, and text of each case."""
+    """Yields the location, name, kind, header, and text of each case."""
     for source in sorted((ROOT / 'tests').rglob('compile_errors.cpp')):
         for line, text in enumerate(source.read_text(encoding='utf-8').splitlines(), 1):
             match = CASE.match(text)
             if match:
                 where = f'{source.relative_to(ROOT).as_posix()}:{line}'
-                yield where, match.group(2), match.group(3), match.group(4).strip()
+                yield where, match.group(1), match.group(2), match.group(3), match.group(4).strip()
 
 
 def covers(claim, kind, header, text):
@@ -139,7 +141,12 @@ def main():
     found = claims()
     covered = set()
     problems = []
-    for where, kind, header, text in cases():
+    named = {}
+    for where, name, kind, header, text in cases():
+        file = where.rsplit(':', 1)[0]
+        if (file, name) in named:
+            problems.append(f'{where}: the case {name} is already at {named[file, name]}')
+        named.setdefault((file, name), where)
         if kind == 'constraint':
             sources = list(HEADERS.rglob(header))
             if len(sources) != 1 or not re.search(rf'\b{re.escape(text)}\b', sources[0].read_text(encoding='utf-8')):
