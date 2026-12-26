@@ -22,23 +22,15 @@ Why each past release was made is in `CHANGELOG.md`.
 
 ## GPU backend — deferred
 
-A `Device` policy runs the loops that take an execution policy [execution-policies] on a GPU, with the particles in device memory through the allocator [allocation] and the per-element bodies compiled as device code. Deferred past the advertised launch (decided 2026-11-16), it must then arrive as an addition: the public API was readied for it in #68, and #74 brings the counter-based draws it needs. The experiments below decide whether it is worth its cost and settle its design; its issues are written from what they find, and the choices that survive go into decisions.md.
+A `Device` policy runs the loops that take an execution policy [execution-policies] on a GPU, with the particles in device memory through the allocator [allocation] and the per-element bodies compiled as device code. Deferred past the advertised launch (decided 2026-11-16), it must then arrive as an addition: the public API was readied for it in #68, and #74 brings the counter-based draws it needs. Its issues are written when it is taken up, and the choices that survive go into decisions.md. No benchmark decides whether to build it: the gain depends on the model, so timing one problem shows neither that every model benefits nor that none does.
 
 Done when: a particle filter and a Rao-Blackwellized particle filter run every step on a GPU with only decision scalars crossing to the host, on one NVIDIA and one other device.
-
-### Experiments first
-
-Cheap, in the order to run them:
-
-1. The ranging benchmark's particle filter built with nvc++ `-stdpar=gpu`, timed against `std::execution::par` on the host at $10^3$ to $10^6$ particles: the crossover, with no backend written.
-2. libc++'s parallel algorithms at the LLVM version CI uses, whose coverage no status page gave. libstdc++ runs `par` on TBB, which CI's Linux jobs install, and MSVC's are built in.
-3. The device annotations recounted in the Eigen 5.0.x that CI fetches: an annotated `LLT` upstream deletes the device Cholesky below.
 
 ### Eigen on the device
 
 Eigen runs fixed-size objects inside CUDA and HIP kernels (`EIGEN_GPUCC`; Eigen's page "Using Eigen in CUDA kernels"), meant for numerous small problems, which is all a bounded space produces. Host SIMD is off in device code, and a device build sets `EIGEN_DEFAULT_DENSE_INDEX_TYPE` to `int`. Eigen's SYCL backend serves the Tensor module only.
 
-In Eigen 5.0.0, products, triangular and self-adjoint views, triangular solves, and fixed-size `inverse()` carry `EIGEN_DEVICE_FUNC`; `LLT.h` carries none, `LDLT.h` only `rows()` and `cols()`, and `AutoDiffScalar.h` none. A covariance of a fixed size of at most 24 is factorized by the library's own code [own-cholesky], which compiles for the device as it is, with Eigen's triangular solves; any other goes to `Eigen::LLT`. So:
+In Eigen 5.0.1, products, triangular and self-adjoint views, triangular solves, and fixed-size `inverse()` carry `EIGEN_DEVICE_FUNC`; `LLT.h` carries none, `LDLT.h` only `rows()` and `cols()`, and `AutoDiffScalar.h` none. A covariance of a fixed size of at most 24 is factorized by the library's own code [own-cholesky], which compiles for the device as it is, with Eigen's triangular solves; any other goes to `Eigen::LLT`. So:
 
 - On a device a covariance has a fixed size within [own-cholesky]'s bound; a larger one stays on the host, and a device-callable factorization above the bound is a candidate for Upstream to Eigen below.
 - On a device the methods are the affine ones, `Unscented`, and `Linearized` with an analytic Jacobian; autodiff, dynamic-size spaces, and unbounded spaces stay on the host.
@@ -52,7 +44,7 @@ The device workload is $N$ independent small dense problems ($d \lesssim 12$, $m
 
 | Runtime | What it gives | Reach | Fit |
 | --- | --- | --- | --- |
-| nvc++ `-stdpar=gpu` | the standard parallel algorithms over unified memory, no annotations | NVIDIA | experiment 1, with no code changed |
+| nvc++ `-stdpar=gpu` | the standard parallel algorithms over unified memory, no annotations | NVIDIA | not planned: the loop bodies capture by reference, so the device would read the host's stack, which not every system allows |
 | Thrust / rocThrust | `for_each`, `transform_reduce`, `inclusive_scan`, `gather`, `copy_if`, with `thrust::device` and `universal_allocator` | NVIDIA, AMD | the first backend: the standard's shapes and signatures, shipped with CUDA and ROCm |
 | oneDPL over SYCL | the standard algorithms over a `sycl::queue`, `usm_allocator` | Intel, and NVIDIA and AMD through DPC++ or AdaptiveCpp | the second backend: vendor-neutral, and runs the device path on a CPU device in CI |
 | Kokkos | its own views, `parallel_for`, `parallel_reduce`, batched kernels | all | a second storage model beside the allocator design |
@@ -74,7 +66,7 @@ The first device path takes shared memory: CUDA's managed memory (`universal_all
 
 ### Where the GPU pays
 
-Each primitive is a launch of several microseconds, and a particle filter step is six to ten of them, so a step costs about a hundred microseconds before any particle moves. Against the host's parallel path the device should win from about $10^4$ to $10^5$ particles, earlier for a dear model, and never for a mixture of a hundred components; experiment 1 measures it. The Rao-Blackwellized particle filter, a Kalman update per particle at the same launch count, is the best case.
+Each primitive is a launch of several microseconds, and a particle filter step is six to ten of them, so a step costs about a hundred microseconds before any particle moves. Against the host's parallel path the device should win from about $10^4$ to $10^5$ particles, earlier for a dear model, and never for a mixture of a hundred components. The Rao-Blackwellized particle filter, a Kalman update per particle at the same launch count, is the best case.
 
 Consumer GPUs run `double` at a thirty-second of the `float` rate, so the device path will mostly be `float`. In single precision the standard resamplers are biased above a few hundred thousand particles, and the Metropolis and rejection resamplers of Murray, Lee, and Jacob (2016), which #74 brings to the host first, are not.
 
@@ -82,7 +74,6 @@ A direction, not a plan: C++26's `std::execution` (senders and receivers) would 
 
 ### The work
 
-- [ ] The experiments above.
 - [ ] `EMRYS_FILTER_DEVICE` on what a kernel body reaches, and the CI job that compiles a device-only instantiation of each filter the device path takes with clang. Clang's `-foffload-implicit-host-device-templates` leaves a class template's members that are not templates host functions, and nvcc needs every annotation, so they are written out. The device-only check of #68 compiled only a `ParticleFilter` and an `RbParticleFilter`; its edits and test file are in that issue.
 - [ ] What that check found the device rejecting inside function bodies. Eigen's indexed views, `x(indices)`, carry no `EIGEN_DEVICE_FUNC`, and become loops over the indices (`Conditionals.h`, `Measurement.h`). `std::pair{offset, tag}` in `TagPath.h` uses a deduction guide that Clang counts as a host function, and becomes `std::make_pair()`. `Composite`'s shared instance of an empty part is a mutable static, which device code cannot name, and becomes one it can, with the non-const `part()` keeping its signature. `selfadjointView().rankUpdate()` in `weightedCovarianceInPlace()` reaches Eigen's blocked product kernel, and becomes a `lazyProduct()`.
 - [ ] The loop bodies capture by reference what they read, so a kernel would receive pointers to the host's stack: a backend passes each body what it reads by value or in memory the device reads.
