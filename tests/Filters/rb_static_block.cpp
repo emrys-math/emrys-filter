@@ -1,7 +1,8 @@
 // An RbParticleFilter over a static block ([resampler-shape], [rb-point-mass]): a process model that writes every
 // block but the sampled one leaves each particle where it is, and the filter then matches the Rao-Blackwellized
 // point-mass filter on the same points under both covariance forms; and a lattice of boxes, one kernel per particle,
-// that a resampler splits where the probability gathers, localizes a receiver as a grid refined by hand would.
+// that a resampler splits where the probability gathers, localizes a receiver as a grid refined by hand would, and
+// collapses with its kernels as a grid does with its cells' covariances ([rao-blackwellized-core]).
 
 #include "Filters/rb_point_mass_problem.h"
 
@@ -13,6 +14,7 @@
 using namespace EmrysTest::RbPointMass;
 
 using Emrys::DiagonalKernels;
+using Emrys::FullKernels;
 using Emrys::ParticleSet;
 using Emrys::RbParticleFilter;
 
@@ -123,6 +125,62 @@ TEST(RbStaticBlock, MatchesTheGridFilterOnTheSamePoints)
 {
     expectMatchesTheGridFilter<SharedCovariance>();
     expectMatchesTheGridFilter<PerPointCovariance>();
+}
+
+// Particles with a kernel each collapse as the cells of a grid with the same covariances about their centers, the
+// weights and the kernels different at every point, with either form of kernel and either form of covariance over the
+// rest. Only a full kernel's lower triangle is read.
+template <typename Kernels, typename Covariance>
+void
+expectCollapsesAsTheGrid()
+{
+    auto const plain = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5});
+    Index const n = plain.size();
+    auto cellKernels = std::vector<Eigen::Matrix2d>(std::size_t(n));
+    Eigen::Matrix2Xd centers(2, n);
+    Eigen::ArrayXd logWeights(n);
+    constexpr bool Diagonal = std::is_same_v<Kernels, DiagonalKernels>;
+    Eigen::Matrix2Xd kernels(2, Diagonal ? n : 2 * n);
+    for (Index i = 0; i < n; ++i)
+    {
+        double const correlated = Diagonal ? 0.0 : 0.3;
+        Eigen::Matrix2d const kernel{{1.0 + double(i), correlated}, {correlated, 2.0 + 0.5 * double(i)}};
+        cellKernels[std::size_t(i)] = kernel;
+        centers.col(i) = plain.center(i);
+        logWeights(i) = -0.1 * double(i);
+        if constexpr (Diagonal)
+        {
+            kernels.col(i) = kernel.diagonal();
+        }
+        else
+        {
+            kernels.middleCols<2>(2 * i) = kernel;
+            kernels(0, 2 * i + 1) = std::numeric_limits<double>::quiet_NaN();
+        }
+    }
+    auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-4, -6}, Eigen::Vector2d{3, 4}, {4, 5}, cellKernels);
+    auto cells = GridGaussianParams<std::remove_cvref_t<decltype(grid)>, Covariance>{grid, initialRest()};
+    ASSERT_TRUE(cells.setWeights(Emrys::CategoricalParams{grid.cells(), logWeights}));
+    auto const particles = Emrys::particleGaussian<Position>(
+        State{},
+        ParticleSet<Position, Kernels>{Position{}, centers, logWeights, kernels},
+        initialRest(),
+        Covariance{}
+    );
+    auto const expected = cells.toDensity()->collapsed();
+    auto const actual = particles.toDensity()->collapsed();
+    EXPECT_TRUE(actual.mean().isApprox(expected.mean(), 1e-12));
+    EXPECT_TRUE(actual.covarianceLower().isApprox(expected.covarianceLower(), 1e-12))
+        << actual.covarianceLower() << "\n\n"
+        << expected.covarianceLower();
+}
+
+TEST(RbStaticBlock, KernelsPerParticleWidenTheCollapse)
+{
+    expectCollapsesAsTheGrid<DiagonalKernels, SharedCovariance>();
+    expectCollapsesAsTheGrid<DiagonalKernels, PerPointCovariance>();
+    expectCollapsesAsTheGrid<FullKernels, SharedCovariance>();
+    expectCollapsesAsTheGrid<FullKernels, PerPointCovariance>();
 }
 
 // The receiver of the grid filter's LocalizesOnAFineGrid, with ranges of 2 m noise, on a 5 m lattice of 441 boxes, one

@@ -722,8 +722,8 @@ private:
  * <tt>pinnedDifferenceRows()</tt>, <tt>restDifferenceIndices()</tt>, <tt>size()</tt>,
  * and <tt>center(i)</tt>, with the types \c SpaceType, \c PathType, \c PinnedSpace, and \c Scalar,
  * and \c HasKernels, whether a point may have a kernel covariance, which the collapse reads. Points that may
- * also have <tt>kernel(i)</tt>, a pointer to the point's covariance or null; particles are point masses, known at
- * compile time.
+ * also have <tt>addKernel(i, weight, block)</tt>, which adds \c weight times the kernel of point \c i, if it has
+ * one, to at least the lower triangle of \c block, a covariance of the fixed block's differences.
  */
 template <typename Points, typename F>
 [[nodiscard]] auto
@@ -800,10 +800,7 @@ collapseGivenPoints(
         Scalar const weight = Eigen::numext::exp(logWeight - *logTotal);
         if constexpr (Points::HasKernels)
         {
-            if (auto const * kernel = points.kernel(i))
-            {
-                pinned += weight * *kernel;
-            }
+            points.addKernel(i, weight, pinned);
         }
         if constexpr (!Store::Shared)
         {

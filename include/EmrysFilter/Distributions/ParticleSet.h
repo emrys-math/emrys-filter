@@ -145,6 +145,16 @@ struct ParticleSetAccess
     {
         return set.pruneParticles(rule, onKept);
     }
+
+    /** Replaces the particles of \a set with \a count, equally weighted, whose values \a write(states) writes
+     * into the set's storage, one per column, for code that writes something else of each particle beside it.
+     */
+    template <typename Set, typename Write>
+    static void
+    assignBy(Set & set, Eigen::Index count, Write const & write)
+    {
+        set.assignBy(set.valueDimension(), count, write);
+    }
 };
 
 }  // namespace internal
@@ -2682,22 +2692,32 @@ private:
     void
     assignDraws(R & draws)
     {
+        assignBy(draws.valueDimension(), draws.size(), [&](auto && states) {
+            Index j = 0;
+            for (auto const & draw : draws)
+            {
+                states.col(j) = draw;
+                ++j;
+            }
+        });
+    }
+
+    /** Replaces the particles with \a count of \a rows coordinates, equally weighted, whose values
+     * \a write(states) writes into the set's storage, as assignDraws() replaces them.
+     */
+    template <typename Write>
+    void
+    assignBy(Index rows, Index count, Write const & write)
+    {
         touchShape();
-        Index const rows = draws.valueDimension();
         if (rows != m_rows)
         {
             m_bandwidth.reset();
         }
         m_rows = rows;
         reserveRows(m_rows);
-        setCount(draws.size());
-        auto states = statesMap();
-        Index j = 0;
-        for (auto const & draw : draws)
-        {
-            states.col(j) = draw;
-            ++j;
-        }
+        setCount(count);
+        write(statesMap());
         logWeightsMap().setConstant(-Eigen::numext::log(Scalar(size())));
         fitSpace();
         zeroKernels();

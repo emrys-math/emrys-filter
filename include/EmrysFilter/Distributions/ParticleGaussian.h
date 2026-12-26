@@ -61,6 +61,28 @@ namespace internal
 
 struct ConstraintAccess;
 
+/** Builds a ParticleGaussianParams from its parts, for drawParticleGaussian(), which writes both as it draws. */
+struct ParticleGaussianAccess
+{
+    /** \returns the \a State in \a space of \a particles, particle \a i with the distribution over the rest that
+     * \a conditionals holds at \a i
+     */
+    template <typename State>
+    [[nodiscard]] static State
+    fromParts(
+        typename State::SpaceType space,
+        typename State::ParticlesType particles,
+        typename State::ConditionalsType conditionals
+    )
+    {
+        return State{std::move(space), std::move(particles), std::move(conditionals)};
+    }
+
+    /** The type of \a State's store of distributions over the rest. */
+    template <typename State>
+    using ConditionalsOf = typename State::ConditionalsType;
+};
+
 /** The particles of a ParticleGaussianParams, as the points of a Rao-Blackwellized state (see withPoint()). */
 template <typename Space_, typename Split, typename Particles>
 class ParticlePoints
@@ -72,7 +94,9 @@ public:
     using PathType = typename Split::PathType;        ///< the path naming the sampled block
     using PinnedSpace = typename Split::PinnedSpace;  ///< the sampled block's space
     using RestSpace = typename Split::RestSpace;      ///< the rest's space
-    static constexpr bool HasKernels = false;         ///< particles are point masses
+
+    /** Whether each particle has a kernel, which addKernel() adds; with a shared kernel they are point masses. */
+    static constexpr bool HasKernels = !Particles::HasSharedKernel;
 
     /** Refers to \a particles of the block that \a split names in \a space, which all outlive this. */
     ParticlePoints(Space_ const & space, Split const & split, Particles const & particles)
@@ -137,6 +161,22 @@ public:
         return m_particles.state(i);
     }
 
+    /** Adds \a weight times particle \a i's kernel to the lower triangle of \a block. */
+    template <typename Block>
+    void
+    addKernel(Eigen::Index i, Scalar weight, Block & block) const
+        requires HasKernels
+    {
+        if constexpr (std::is_same_v<typename Particles::KernelsType, DiagonalKernels>)
+        {
+            block.diagonal() += weight * m_particles.kernel(i);
+        }
+        else
+        {
+            block.template triangularView<Eigen::Lower>() += weight * m_particles.kernel(i);
+        }
+    }
+
 private:
 
     Space_ const & m_space;         ///< the whole state space
@@ -154,7 +194,9 @@ private:
  * \ref Schon2005 "Schön, Gustafsson, and Nordlund (2005)". The density is \f$ p(x) = \sum_i w_i \, \delta(x_p - p_i) \,
  * \mathcal{N}(x_r; \mu_i, \Sigma_i) \f$: the block \f$ x_p \f$ named by the path \a Path_ is sampled, and the rest \f$
  * x_r \f$ is %Gaussian given each particle. With \a Covariance_ SharedCovariance, every particle's %Gaussian has the
- * same covariance; with PerPointCovariance, each has its own (see RbParticleFilter).
+ * same covariance; with PerPointCovariance, each has its own (see RbParticleFilter). With \a Kernels_
+ * DiagonalKernels or FullKernels, as the particles of a static block may have, \f$ \delta(x_p - p_i) \f$ is widened
+ * to a density about \f$ p_i \f$ with the particle's kernel as its covariance, which the collapse adds to the block's.
  *
  * With \a Component_ a HybridGaussian over the rest, each particle holds an IMM's state instead,
  * \f$ p(x) = \sum_i w_i \, \delta(x_p - p_i) \sum_m P(m \mid i) \, \mathcal{N}(x_r; \mu_{im}, \Sigma_{im}) \f$,
@@ -657,7 +699,8 @@ private:
     template <typename>
     friend class internal::ValuesCheck;
 
-    friend struct internal::ConstraintAccess;  ///< constrain() moves the particles and conditions their Gaussians
+    friend struct internal::ParticleGaussianAccess;  ///< drawParticleGaussian() writes the parts as it draws them
+    friend struct internal::ConstraintAccess;        ///< constrain() moves the particles and conditions their Gaussians
 
     /** The particles' distributions' store. */
     using ConditionalsType = internal::Conditionals<RestSpace, Covariance_, Scalar_, Allocator_, ConditionalType>;
@@ -684,6 +727,20 @@ private:
         return removed;
     }
 
+    /** \a particles of the block in \a space, particle \a i with the distribution over the rest that
+     * \a conditionals holds at \a i, both from one allocator.
+     */
+    ParticleGaussianParams(Space_ space, ParticlesType particles, ConditionalsType conditionals)
+        : m_space{std::move(space)}
+        , m_split{m_space}
+        , m_particles{std::move(particles)}
+        , m_kept(IndexAllocator(m_particles.get_allocator()))
+        , m_conditionals{std::move(conditionals)}
+    {
+        check();
+        EMRYS_FILTER_ASSERT(m_conditionals.size() == size() && "give one distribution over the rest per particle");
+    }
+
     /** \returns the particles as the points of a Rao-Blackwellized state, for collapseGivenPoints() */
     [[nodiscard]] internal::ParticlePoints<Space_, Split, ParticlesType>
     points() const
@@ -692,8 +749,8 @@ private:
     }
 
     /** \returns the whole state as one %Gaussian, moment-matched over the particles: their spread
-     * for the sampled block, and their Gaussians, each hybrid collapsed over its modes first, for the
-     * rest. The weights must define a distribution and the Gaussians be factorized, as a density's
+     * and any kernels for the sampled block, and their Gaussians, each hybrid collapsed over its modes
+     * first, for the rest. The weights must define a distribution and the Gaussians be factorized, as a density's
      * check makes sure.
      */
     [[nodiscard]] GaussianParams<Space_, Scalar>
@@ -860,9 +917,9 @@ public:
         return source().conditional(i);
     }
 
-    /** \returns the whole state as one %Gaussian, moment-matched over the particles: their spread
-     * for the sampled block, and their Gaussians, or each particle's hybrid collapsed over its modes,
-     * for the rest
+    /** \returns the whole state as one %Gaussian, moment-matched over the particles: their spread, and their
+     * kernels where each has one, for the sampled block, and their Gaussians, or each particle's hybrid
+     * collapsed over its modes, for the rest
      */
     [[nodiscard]] GaussianParams<Space_, Scalar_>
     collapsed() const
@@ -961,7 +1018,8 @@ particleGaussian(
  * \returns \a count equally weighted particles of the block named by the path \a P drawn from the
  * %Gaussian \a joint over the whole state with \a rng, each with the %Gaussian of the rest given its
  * value: the Rao-Blackwellized form of \a joint. Those Gaussians share one covariance, which a
- * PerPointCovariance state copies to each. The state allocates through \a allocator.
+ * PerPointCovariance state copies to each. The state allocates through \a allocator, and the draws are
+ * written into its storage as they are made, so on a bounded space nothing is allocated elsewhere.
  */
 template <
     typename P,
@@ -980,20 +1038,43 @@ drawParticleGaussian(
 )
 {
     using Result = ParticleGaussianParams<S, P, Covariance, SharedKernel, Scalar, Allocator>;
-    using PinnedSamples = SampleSet<typename Result::PinnedSpace, Scalar>;
-    using PinnedNormals = SampleSet<DifferenceSpace<typename Result::PinnedSpace>, Scalar>;
+    using ParticlesType = typename Result::ParticlesType;
+    using Conditional = typename Result::ConditionalType;
+    using RestVector = typename Conditional::VectorType;
     EMRYS_FILTER_ASSERT(count > 0 && "draw at least one particle");
     auto const split = internal::BlockSplit<S, P>{joint.space()};
     auto const conditioning = internal::pinnedConditioning(split, joint.covarianceLower());
-    PinnedNormals const z = internal::standardNormal<PinnedNormals>(split.pinnedDifferenceRows().size, count, rng);
-    auto pinned = PinnedSamples{split.pinnedRows().size, count};
-    auto means = typename Result::MeansType{split.restIndices().size(), count};
-    for (Eigen::Index i = 0; i < count; ++i)
-    {
-        internal::drawPinned(split, conditioning, joint.mean(), z.col(i), pinned.col(i), means.col(i));
-    }
-    auto particles = typename Result::ParticlesType{split.pinnedSpace(), pinned, allocator};
-    return Result{joint.space(), std::move(particles), means, conditioning.cov, Covariance{}};
+    auto conditionals = internal::ParticleGaussianAccess::ConditionalsOf<Result>{
+        Conditional{split.restSpace(), RestVector{joint.mean()(split.restIndices())}, conditioning.cov},
+        count,
+        allocator
+    };
+    auto particles = ParticlesType{split.pinnedSpace(), allocator};
+    internal::ParticleSetAccess::assignBy(particles, count, [&](auto && states) {
+        auto z = internal::uninitialized<DifferenceVector<typename Result::PinnedSpace, Scalar>>();
+        z.resize(split.pinnedDifferenceRows().size);
+        auto normal = std::normal_distribution<Scalar>{};
+        for (Eigen::Index i = 0; i < count; ++i)
+        {
+            internal::fillStandardNormal(z, rng, normal);
+            if constexpr (std::is_same_v<Covariance, SharedCovariance>)
+            {
+                auto means = conditionals.means();
+                internal::drawPinned(split, conditioning, joint.mean(), z, states.col(i), means.col(i));
+            }
+            else
+            {
+                auto mean = internal::uninitialized<RestVector>();
+                internal::drawPinned(split, conditioning, joint.mean(), z, states.col(i), mean);
+                conditionals.conditional(i).setMean(mean);
+            }
+        }
+    });
+    return internal::ParticleGaussianAccess::fromParts<Result>(
+        joint.space(),
+        std::move(particles),
+        std::move(conditionals)
+    );
 }
 
 }  // namespace Emrys

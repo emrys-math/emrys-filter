@@ -838,7 +838,7 @@ public:
     /** The rest's space. */
     using RestSpace = typename Grid::RestSpace;
 
-    /** Whether a cell may have a covariance of its own, as kernel() gives it. */
+    /** Whether a cell may have a covariance of its own, which addKernel() adds. */
     static constexpr bool HasKernels = true;
 
     /** Refers to the live \a cells, by flat index, of \a grid, which both outlive this. */
@@ -910,13 +910,17 @@ public:
         return m_grid.center(m_cells[std::size_t(i)]);
     }
 
-    /** \returns the covariance about its center of the live cell at position \a i, or null if the
-     * cells are point masses
+    /** Adds \a weight times the covariance about its center of the live cell at position \a i to \a block, or
+     * nothing if the cells are point masses.
      */
-    [[nodiscard]] typename Grid::PinnedMatrix const *
-    kernel(Eigen::Index i) const
+    template <typename Block>
+    void
+    addKernel(Eigen::Index i, Scalar weight, Block & block) const
     {
-        return m_grid.hasCellCovariance() ? &m_grid.cellCovariance(m_cells[std::size_t(i)]) : nullptr;
+        if (m_grid.hasCellCovariance())
+        {
+            block += weight * m_grid.cellCovariance(m_cells[std::size_t(i)]);
+        }
     }
 
 private:

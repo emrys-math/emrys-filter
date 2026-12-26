@@ -164,23 +164,12 @@ main()
             }
         }
 
-        // The estimate is the particles collapsed to one Gaussian over the whole state, its position's covariance
-        // widened by the boxes' own: the covariance of the mixture of the boxes.
-        auto const & state = filter.state();
-        auto estimate = state.toDensity()->collapsed();
-        auto const & particles = state.particles();
-        double const total = particles.logTotalWeight().value();
-        Eigen::Vector2d boxVariances = Eigen::Vector2d::Zero();
-        for (Index i = 0; i < particles.size(); ++i)
-        {
-            boxVariances += std::exp(particles.logWeight(i) - total) * particles.kernel(i);
-        }
-        Emrys::DifferenceMatrix<State> covariance = estimate.covarianceLower();
-        covariance.topLeftCorner<2, 2>().diagonal() += boxVariances;
-        estimate.setCovariance(covariance);
+        // The estimate is the particles collapsed to one Gaussian over the whole state, the boxes' own variances
+        // included in the position's covariance.
+        auto const estimate = filter.state().toDensity()->collapsed();
         Emrys::DifferenceVector<State> const error = Emrys::minus<State>(truth, estimate.mean());
         positionError += Emrys::diffBlock<State, Position>(error).squaredNorm();
-        finestWidth = std::min(finestWidth, std::sqrt(12 * particles.kernel(0)(0)));
+        finestWidth = std::min(finestWidth, std::sqrt(12 * filter.state().particles().kernel(0)(0)));
         nees.add(truth, estimate);
     }
 

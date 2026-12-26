@@ -642,6 +642,35 @@ TEST(Allocation, ParticleSetDrawsIntoItsResource)
     EXPECT_TRUE(std::isfinite(total));
 }
 
+// A pmr ParticleGaussian drawn from a Gaussian over a bounded space writes its particles and their Gaussians into its
+// own storage as it draws them [lazy-draws]: nothing comes from the global heap, under both covariance forms.
+template <typename Covariance>
+void
+expectParticleGaussianDrawsIntoItsResource()
+{
+    auto resource = CountingResource{arenaBytes};
+    auto rng = std::mt19937_64{9};
+    auto const initial = makeInitial();
+    int heap = 0;
+    Eigen::Index size = 0;
+    {
+        auto const watch = HeapWatch{};
+        auto const state =
+            Emrys::drawParticleGaussian<Position>(initial, particleCount, rng, Covariance{}, Pmr{&resource});
+        size = state.size();
+        heap = watch.allocations();
+    }
+    EXPECT_EQ(heap, 0) << "allocations from the global heap";
+    EXPECT_GT(resource.allocations(), 0);
+    EXPECT_EQ(size, particleCount);
+}
+
+TEST(Allocation, ParticleGaussianDrawsIntoItsResource)
+{
+    expectParticleGaussianDrawsIntoItsResource<SharedCovariance>();
+    expectParticleGaussianDrawsIntoItsResource<PerPointCovariance>();
+}
+
 // Every resampler resamples a pmr ParticleSet within its resource after warm-up [allocation]: the
 // stratified and systematic resamplers need no scratch, and the multinomial and residual ones
 // take the set's (ResamplerWithScratch), where their three-argument forms would allocate. The
