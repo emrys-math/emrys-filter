@@ -8045,28 +8045,6 @@ inline constexpr bool isUnboundStep<UnboundFixedStep<Model_, Method_, Time_>>{tr
 namespace internal
 {
 
-/** \returns whether the block of the fixed-size \a Space that \a Path names lies within the one that \a Block names */
-template <typename Space, typename Path, typename Block>
-consteval bool
-pathWithin()
-{
-    constexpr ResolvedIndex rows = ResolvePath<Space, Path>::value;
-    constexpr ResolvedIndex block = ResolvePath<Space, Block>::value;
-    return rows.offset >= block.offset && rows.offset + rows.size <= block.offset + block.size;
-}
-
-/** \returns whether the block of the fixed-size \a Space that \a Path names has no coordinate in the one that \a Block
- * names
- */
-template <typename Space, typename Path, typename Block>
-consteval bool
-pathOutside()
-{
-    constexpr ResolvedIndex rows = ResolvePath<Space, Path>::value;
-    constexpr ResolvedIndex block = ResolvePath<Space, Block>::value;
-    return rows.offset + rows.size <= block.offset || rows.offset >= block.offset + block.size;
-}
-
 /** Whether \a Model, a part of a blockwise model or a model by itself, keeps the block of the fixed-size \a Space that
  * \a Block names apart from the rest: it writes only outside the block, or it writes only within it and reads no block
  * of the state outside it.

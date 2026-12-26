@@ -70,13 +70,18 @@ valueOf(Returned && returned)
 /** The Jacobian an internal wrapper of a function returns beside its value: \a Blocks is a
  * \c std::tuple with one block per argument of the wrapper, known arguments included, so that
  * the wrapper need not know which of its arguments are uncertain. Transform takes the uncertain
- * ones' blocks and ignores the rest.
+ * ones' blocks and ignores the rest, so a wrapper that does know gives a KnownArgument in a known
+ * one's place.
  */
 template <typename Blocks>
 struct ArgumentJacobians
 {
     Blocks blocks;  ///< one block per argument
 };
+
+/** What an ArgumentJacobians holds for an argument known exactly, whose Jacobian nothing reads. */
+struct KnownArgument
+{};
 
 /** Whether \a T is an ArgumentJacobians. */
 template <typename T>

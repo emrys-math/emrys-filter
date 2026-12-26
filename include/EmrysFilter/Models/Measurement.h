@@ -2325,13 +2325,23 @@ public:
 
     /** \returns what operator()() returns without uncertain inputs from the function's \a value and
      * \a jacobian at the whole state, as a staged update evaluated them in a batch
-     * (ResolvedMeasurement::evaluateBatchWithJacobians(), decisions.md [batched-functions])
+     * (ResolvedMeasurement::evaluateBatchWithJacobians(), decisions.md [batched-functions]), the given block a point,
+     * known exactly
      */
     template <typename Value, typename J>
     [[nodiscard]] auto
     returnedFrom(Value const & value, J const & jacobian) const
     {
-        return splitReturned<0>(m_resolved.template returnedFrom<true>(value, jacobian));
+        if constexpr (readsApart())
+        {
+            return withKnownBlock<0>(
+                m_resolved.template returnedFromOutside<RestD, P>(m_differenceRows, value, jacobian)
+            );
+        }
+        else
+        {
+            return splitReturned<0, false>(m_resolved.template returnedFrom<true>(value, jacobian));
+        }
     }
 
     /** \returns the value alone of operator()(): a function given writesJacobians() asked for no
@@ -2410,7 +2420,8 @@ public:
 
     /** The function for one call of a transform that gives a part of what operator()() gives: the
      * value alone, or without \a Values the value with the Jacobian of the blocks read outside the
-     * given block, and of the given block too where \a GivenUncertain.
+     * given block, and of the given block too where \a GivenUncertain, with a KnownArgument in its place
+     * otherwise.
      */
     template <bool Values, bool GivenUncertain = true>
     struct Part
@@ -2461,19 +2472,30 @@ public:
     [[nodiscard]] auto
     evaluateUncertain(X const & x, Given const & p, Inputs const &... inputs) const
     {
-        using Blocks = InputBlocks<typename ResolvedType::In>;
-        auto const wanted =
-            m_resolved.template blocksBeyond<std::tuple_size_v<Blocks>, GivenUncertain>([&](Eigen::Index d) {
-                if constexpr (OneRun)
-                {
-                    return d >= m_differenceRows.start && d < m_differenceRows.start + m_differenceRows.size;
-                }
-                else
-                {
-                    return (m_listed.givenDifferences.array() == d).any();
-                }
-            });
-        return splitReturned<sizeof...(Inputs)>(m_resolved.evaluateAtStateWanted(wanted, stateOf(x, p), inputs...));
+        if constexpr (!GivenUncertain && readsApart())
+        {
+            return withKnownBlock<sizeof...(Inputs)>(
+                m_resolved.template evaluateAtStateOutside<RestD, P>(m_differenceRows, stateOf(x, p), inputs...)
+            );
+        }
+        else
+        {
+            using Blocks = InputBlocks<typename ResolvedType::In>;
+            auto const wanted =
+                m_resolved.template blocksBeyond<std::tuple_size_v<Blocks>, GivenUncertain>([&](Eigen::Index d) {
+                    if constexpr (OneRun)
+                    {
+                        return d >= m_differenceRows.start && d < m_differenceRows.start + m_differenceRows.size;
+                    }
+                    else
+                    {
+                        return (m_listed.givenDifferences.array() == d).any();
+                    }
+                });
+            return splitReturned<sizeof...(Inputs), GivenUncertain>(
+                m_resolved.evaluateAtStateWanted(wanted, stateOf(x, p), inputs...)
+            );
+        }
     }
 
     /// whether the transforms evaluate a batch of points in one call, evaluateBatch() (decisions.md
@@ -2568,10 +2590,54 @@ private:
         return state;
     }
 
-    /** \returns \a returned, what the resolved measurement returned at a whole state, with a
-     * Jacobian split as operator()() returns it, given \a InputCount uncertain inputs
+    /** \returns whether the Jacobian of the blocks read outside the given block is written over the rest's differences
+     * at once, as the types say (ResolvedMeasurement::readsApartFrom()), rather than split from the whole state's
+     */
+    [[nodiscard]] static consteval bool
+    readsApart()
+    {
+        if constexpr (std::is_same_v<Selection, NoSelection>)
+        {
+            return ResolvedType::template readsApartFrom<P>();
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    /** \returns \a returned, what the resolved measurement returned with a Jacobian over the rest's differences, with
+     * the Jacobian as operator()() returns it, given \a InputCount uncertain inputs, and a KnownArgument for the given
+     * block
      */
     template <std::size_t InputCount, typename Returned>
+    [[nodiscard]] static auto
+    withKnownBlock(Returned && returned)
+    {
+        if constexpr (!isWithJacobian<std::remove_cvref_t<Returned>>)
+        {
+            return std::forward<Returned>(returned);
+        }
+        else
+        {
+            return withJacobian(std::move(returned.value), [&]<std::size_t... K>(std::index_sequence<K...>) {
+                auto const & blocks = returned.jacobian;
+                using Tuple = std::tuple<
+                    std::remove_cvref_t<decltype(jacobianBlock<0>(blocks))>,
+                    KnownArgument,
+                    std::remove_cvref_t<decltype(jacobianBlock<1 + K>(blocks))>...>;
+                return ArgumentJacobians<Tuple>{
+                    Tuple{jacobianBlock<0>(blocks), KnownArgument{}, jacobianBlock<1 + K>(blocks)...}
+                };
+            }(std::make_index_sequence<InputCount>{}));
+        }
+    }
+
+    /** \returns \a returned, what the resolved measurement returned at a whole state, with a
+     * Jacobian split as operator()() returns it, given \a InputCount uncertain inputs, with a KnownArgument for the
+     * given block unless \a GivenUncertain
+     */
+    template <std::size_t InputCount, bool GivenUncertain = true, typename Returned>
     [[nodiscard]] auto
     splitReturned(Returned && returned) const
     {
@@ -2583,18 +2649,18 @@ private:
         {
             return withJacobian(
                 std::move(returned.value),
-                splitJacobian(returned.jacobian, std::integral_constant<std::size_t, InputCount>{})
+                splitJacobian<GivenUncertain>(returned.jacobian, std::make_index_sequence<InputCount>{})
             );
         }
     }
 
     /** \returns the Jacobian \a blocks the function returned, one over the whole state's differences
      * and then one per uncertain input, as ArgumentJacobians over <tt>(x, p, inputs...)</tt>: the
-     * whole state's split into the rest's columns and the given block's
+     * whole state's split into the rest's columns and the given block's, or a KnownArgument unless \a GivenUncertain
      */
-    template <typename Blocks, std::size_t InputCount>
+    template <bool GivenUncertain, typename Blocks, std::size_t... K>
     [[nodiscard]] auto
-    splitJacobian(Blocks const & blocks, std::integral_constant<std::size_t, InputCount>) const
+    splitJacobian(Blocks const & blocks, std::index_sequence<K...>) const
     {
         auto const & whole = jacobianBlock<0>(blocks);
         using Whole = std::remove_cvref_t<decltype(whole)>;
@@ -2602,8 +2668,7 @@ private:
         constexpr int Rows = Whole::RowsAtCompileTime;
         constexpr int MaxRows = Whole::MaxRowsAtCompileTime;
         using RestJacobian = MatrixOf<Scalar, Rows, RestD, MaxRows, RestDMax>;
-        using GivenJacobian = MatrixOf<Scalar, Rows, GivenD, MaxRows, GivenDMax>;
-        auto const [rest, given] = [&] {
+        auto rest = [&] {
             if constexpr (OneRun)
             {
                 Eigen::Index const before = m_differenceRows.start;
@@ -2611,24 +2676,31 @@ private:
                 RestJacobian restColumns(whole.rows(), before + after);
                 restColumns.leftCols(before) = whole.leftCols(before);
                 restColumns.rightCols(after) = whole.rightCols(after);
-                return std::pair{
-                    std::move(restColumns),
-                    GivenJacobian{middleColsOf<GivenD>(whole, m_differenceRows.start, m_differenceRows.size)}
-                };
+                return restColumns;
             }
             else
             {
-                return std::pair{
-                    RestJacobian{whole(Eigen::placeholders::all, m_listed.restDifferences)},
-                    GivenJacobian{whole(Eigen::placeholders::all, m_listed.givenDifferences)}
-                };
+                return RestJacobian{whole(Eigen::placeholders::all, m_listed.restDifferences)};
             }
         }();
-        return [&]<std::size_t... K>(std::index_sequence<K...>) {
-            using Tuple =
-                std::tuple<RestJacobian, GivenJacobian, std::remove_cvref_t<decltype(jacobianBlock<1 + K>(blocks))>...>;
-            return ArgumentJacobians<Tuple>{Tuple{rest, given, jacobianBlock<1 + K>(blocks)...}};
-        }(std::make_index_sequence<InputCount>{});
+        auto given = [&] {
+            using GivenJacobian = MatrixOf<Scalar, Rows, GivenD, MaxRows, GivenDMax>;
+            if constexpr (!GivenUncertain)
+            {
+                return KnownArgument{};
+            }
+            else if constexpr (OneRun)
+            {
+                return GivenJacobian{middleColsOf<GivenD>(whole, m_differenceRows.start, m_differenceRows.size)};
+            }
+            else
+            {
+                return GivenJacobian{whole(Eigen::placeholders::all, m_listed.givenDifferences)};
+            }
+        }();
+        using Tuple =
+            std::tuple<RestJacobian, decltype(given), std::remove_cvref_t<decltype(jacobianBlock<1 + K>(blocks))>...>;
+        return ArgumentJacobians<Tuple>{Tuple{std::move(rest), std::move(given), jacobianBlock<1 + K>(blocks)...}};
     }
 
     ResolvedType m_resolved;              ///< the measurement, resolved
@@ -2718,7 +2790,8 @@ namespace internal
 
 /** update(prior, measurement, givenBlock) with the model over the rest and the given block already
  * resolved as \a f, so that a caller updating many Gaussians, each given its own value of the
- * block, as a Rao-Blackwellized filter does, resolves it once; \a value is the given block's value.
+ * block, as a Rao-Blackwellized filter does, resolves it once; \a value is the given block's value, and the
+ * posteriors go where \a sink says, as conditionOnPredictedMeasurement() puts them.
  * Where \a given is a GivenEvaluation, a staged update's evaluation of the function at the whole
  * state (evaluateEachForUpdate()), the update linearizes from it rather than calling the function, and
  * where it is a GivenPoints, a staged update's outputs at the update's sigma points (givenProblemFor()),
@@ -2733,13 +2806,15 @@ template <
     typename M,
     typename Selection,
     typename Value,
-    typename Given = NoReference>
+    typename Given,
+    typename Sink>
 [[nodiscard]] auto
-updateBranchesWith(
+updateGivenInto(
     Prior const & prior,
     BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
     Value const & value,
-    Given const & given = {}
+    Given const & given,
+    Sink && sink
 )
 {
     auto const & resolved = f.resolved();
@@ -2792,26 +2867,93 @@ updateBranchesWith(
             );
         }
     }();
-    // The measurement reads the whole prior, so its linearization is the predicted measurement's own.
+    // The measurement reads the whole prior, so its linearization is the predicted measurement's own, which only
+    // updates::Joseph reads.
     constexpr int N = valueDimensionAtCompileTime<DifferenceSpace<typename Prior::SpaceType>>;
     constexpr int NMax = maxValueDimensionAtCompileTime<DifferenceSpace<typename Prior::SpaceType>>;
-    auto const all = internal::consecutiveIndices<N, NMax>(0, prior.differenceDimension());
-    using Predicted = std::remove_cvref_t<decltype(predicted)>;
-    auto const & cross = predicted.crossCovariance();
+    [[maybe_unused]] auto const all = internal::consecutiveIndices<N, NMax>(0, prior.differenceDimension());
+    auto const linearization = [&] {
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(resolved.covarianceUpdate())>, updates::Joseph>)
+        {
+            using Predicted = std::remove_cvref_t<decltype(predicted)>;
+            return internal::ReadLinearization{typename Predicted::JacobianMatrix{predicted.jacobian()}, all, [&] {
+                                                   using Error = typename Predicted::OutputMatrix;
+                                                   return Error{predicted.inputsAndUnexplainedCovariance()};
+                                               }};
+        }
+        else
+        {
+            return std::tuple<>{};
+        }
+    }();
     return internal::conditionOnPredictedMeasurement<Statistics>(
         prior,
         resolved,
         predicted.output(),
-        cross,
-        internal::ReadLinearization{
-            typename Predicted::JacobianMatrix{predicted.jacobian()},
-            all,
-            [&] {
-                using Error = typename Predicted::OutputMatrix;
-                return Error{predicted.inputsAndUnexplainedCovariance()};
-            }
-        },
-        NewPosteriors{}
+        predicted.crossCovariance(),
+        linearization,
+        std::forward<Sink>(sink)
+    );
+}
+
+/** updateGivenInto() with a new posterior in each branch, one per noise component: what a policy that reduces
+ * several branches, or one of the user's own, is given.
+ */
+template <
+    bool Statistics,
+    UncertainInput Prior,
+    typename StateScalar,
+    typename Space,
+    typename P,
+    typename M,
+    typename Selection,
+    typename Value,
+    typename Given = NoReference>
+[[nodiscard]] auto
+updateBranchesWith(
+    Prior const & prior,
+    BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    Value const & value,
+    Given const & given = {}
+)
+{
+    return updateGivenInto<Statistics>(prior, f, value, given, NewPosteriors{});
+}
+
+/** \a rest, a %Gaussian over a state outside a given block, conditioned in place on the measurement \a f, whose noise
+ * has one component, at the block's \a value: updateInPlace() with the block given (decisions.md
+ * [borrowed-intermediates], [rao-blackwellized-core]). \a accept, an acceptor (see AcceptEvery), is asked on the NIS
+ * before \a rest is written, and \a given is as updateGivenInto() takes it.
+ *
+ * \returns what updateInPlace() returns
+ */
+template <
+    bool Statistics,
+    typename Rest,
+    typename Scalar,
+    typename StateScalar,
+    typename Space,
+    typename P,
+    typename M,
+    typename Selection,
+    typename Value,
+    typename Accept = AcceptEvery,
+    typename Given = NoReference>
+[[nodiscard]] auto
+updateInPlaceGiven(
+    GaussianParams<Rest, Scalar> & rest,
+    BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    Value const & value,
+    Accept const & accept = {},
+    Given const & given = {}
+)
+{
+    return updateGivenInto<Statistics>(
+        std::as_const(rest),
+        f,
+        value,
+        given,
+        IntoPrior<GaussianParams<Rest, Scalar>, Accept>{rest, accept}
     );
 }
 

@@ -518,6 +518,47 @@ public:
         );
     }
 
+    /** \returns whether every block the function reads lies within the block of the state that the path \a Block
+     * names or has no coordinate in it, as the types of a fixed-size state say, so that evaluateAtStateOutside()
+     * serves: false for a model that reads the whole state, selected repetitions, or a vector of a pose, whose columns
+     * turn at the point read ([pose-parts])
+     */
+    template <typename Block>
+    [[nodiscard]] static consteval bool
+    readsApartFrom()
+    {
+        if constexpr (Base::Whole || !FixedSizeSpace<Space> || ReadsPoseVector)
+        {
+            return false;
+        }
+        else
+        {
+            return []<std::size_t... K>(std::index_sequence<K...>) {
+                return (itemApartFrom<Block, stateItems(K)>() && ... && true);
+            }(std::make_index_sequence<StateCount>{});
+        }
+    }
+
+    /** \returns evaluateAtState() with a function given writesJacobians() asked for no block that lies within the
+     * block of the state that \a Block names, whose rows among the differences are \a block, and with the state's
+     * Jacobian over the \a Cols differences outside it alone, in order. The function readsApartFrom() the block.
+     */
+    template <int Cols, typename Block, typename State, typename... Inputs>
+    [[nodiscard]] auto
+    evaluateAtStateOutside(BlockRows const & block, State const & state, Inputs const &... inputs) const
+    {
+        static_assert(sizeof...(Inputs) == InputCount, "the function takes one vector per uncertain input");
+        static_assert(HasFunction, "a measurement model known by its likelihood alone has no function to evaluate");
+        using T = typename State::Scalar;
+        auto const x =
+            this->template gatherFromRows<T>(state, Eigen::Index{0}, std::tuple<Inputs const &...>{inputs...});
+        constexpr auto wanted = blocksOutside<Block>();
+        return splitOutside<Cols, Block>(
+            vectorReturned(callWantedForm(m_measurement.model().function(), wanted, m_in, m_out, x)),
+            block
+        );
+    }
+
     /** \returns evaluateAtState() of the value alone: a function given writesJacobians() asked for
      * no Jacobian, and any other's Jacobian dropped
      */
@@ -767,6 +808,24 @@ public:
     [[nodiscard]] auto
     returnedFrom(Value const & value, J const & jacobian) const
     {
+        return split<WholeState>(pointReturned(value, jacobian), std::monostate{});
+    }
+
+    /** \returns what evaluateAtStateOutside() returns at a point from the function's \a value and \a jacobian there,
+     * as returnedFrom() takes them
+     */
+    template <int Cols, typename Block, typename Value, typename J>
+    [[nodiscard]] auto
+    returnedFromOutside(BlockRows const & block, Value const & value, J const & jacobian) const
+    {
+        return splitOutside<Cols, Block>(pointReturned(value, jacobian), block);
+    }
+
+    /** \returns the function's \a value and \a jacobian at a point of a batch as one call returns them */
+    template <typename Value, typename J>
+    [[nodiscard]] static auto
+    pointReturned(Value const & value, J const & jacobian)
+    {
         using T = typename Value::Scalar;
         using PointValue = MatrixOf<T, valueDimensionAtCompileTime<Out>, 1, maxValueDimensionAtCompileTime<Out>, 1>;
         using PointJacobian = MatrixOf<
@@ -777,7 +836,7 @@ public:
             maxValueDimensionAtCompileTime<DifferenceSpace<In>>>;
         // No block read is a vector of a pose (BatchedWithJacobians), so no column turns and no point is needed.
         static_assert(!ReadsPoseVector);
-        return split<WholeState>(withJacobian(PointValue{value}, PointJacobian{jacobian}), std::monostate{});
+        return withJacobian(PointValue{value}, PointJacobian{jacobian});
     }
 
     /** \returns the inputs of a batch, a column per point in the input space, as many as \a Y has:
@@ -1062,17 +1121,125 @@ private:
                  ...);
                 (turnReadColumns<Whole, K>(point, stateBlock), ...);
             }(std::make_index_sequence<StateCount>{});
-            if constexpr (InputCount == 0)
-            {
-                return withJacobian(std::move(returned.value), std::move(stateBlock));
-            }
-            else
-            {
-                auto blocks = [&]<std::size_t... P>(std::index_sequence<P...>) {
-                    return std::tuple{std::move(stateBlock), inputBlock<P>(jacobian)...};
-                }(std::make_index_sequence<InputCount>{});
-                return withJacobian(std::move(returned.value), std::move(blocks));
-            }
+            return withInputBlocks(std::move(returned.value), std::move(stateBlock), jacobian);
+        }
+    }
+
+    /** \returns \a value with the Jacobian \a stateBlock of the state and, from the function's \a jacobian, each
+     * uncertain input's: the one block, or a tuple of them all where there are inputs
+     */
+    template <typename Value, typename StateBlock, typename J>
+    [[nodiscard]] auto
+    withInputBlocks(Value value, StateBlock stateBlock, [[maybe_unused]] J const & jacobian) const
+    {
+        if constexpr (InputCount == 0)
+        {
+            return withJacobian(std::move(value), std::move(stateBlock));
+        }
+        else
+        {
+            auto blocks = [&]<std::size_t... P>(std::index_sequence<P...>) {
+                return std::tuple{std::move(stateBlock), inputBlock<P>(jacobian)...};
+            }(std::make_index_sequence<InputCount>{});
+            return withJacobian(std::move(value), std::move(blocks));
+        }
+    }
+
+    /** \returns whether item \a I of reads(), a block of the fixed-size state, lies within the block that \a Block
+     * names or has no coordinate in it (readsApartFrom())
+     */
+    template <typename Block, std::size_t I>
+    [[nodiscard]] static consteval bool
+    itemApartFrom()
+    {
+        if constexpr (Item<I>::Selected)
+        {
+            return false;
+        }
+        else
+        {
+            using Path = typename Item<I>::PathType;
+            return pathWithin<Space, Path, Block>() || pathOutside<Space, Path, Block>();
+        }
+    }
+
+    /** \returns which blocks of the function's input evaluateAtStateOutside() reads the Jacobian of, one flag per
+     * block in order: an item of the state outside the block that \a Block names, and each uncertain input
+     */
+    template <typename Block>
+    [[nodiscard]] static consteval std::array<bool, Base::ItemCount>
+    blocksOutside()
+    {
+        std::array<bool, Base::ItemCount> wanted{};
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+            ((wanted[I] = blockOutside<Block, I>()), ...);
+        }(std::make_index_sequence<Base::ItemCount>{});
+        return wanted;
+    }
+
+    /** \returns blocksOutside() of item \a I */
+    template <typename Block, std::size_t I>
+    [[nodiscard]] static consteval bool
+    blockOutside()
+    {
+        if constexpr (Base::inState(I))
+        {
+            return pathOutside<Space, typename Item<I>::PathType, Block>();
+        }
+        else
+        {
+            return Base::argumentIsUncertain(I);
+        }
+    }
+
+    /** \returns split() over the whole state of what the function returned, \a returned, with the columns of the
+     * \a Cols differences outside the block that \a Block names alone, \a block the block's rows among the
+     * differences: each block read outside it is written once, where it stays
+     */
+    template <int Cols, typename Block, typename R>
+    [[nodiscard]] auto
+    splitOutside(R && returned, BlockRows const & block) const
+    {
+        using Plain = std::remove_cvref_t<R>;
+        if constexpr (!isWithJacobian<Plain>)
+        {
+            return std::forward<R>(returned);
+        }
+        else
+        {
+            using J = std::remove_cvref_t<decltype(returned.jacobian)>;
+            auto const & jacobian = returned.jacobian;
+            EMRYS_FILTER_ASSERT(
+                jacobian.cols() == differenceDimension(m_in)
+                && "a returned Jacobian has a column per difference coordinate of the model's input"
+            );
+            using StateBlock = MatrixOf<typename J::Scalar, J::RowsAtCompileTime, Cols, J::MaxRowsAtCompileTime, Cols>;
+            StateBlock stateBlock = StateBlock::Zero(jacobian.rows(), Cols);
+            [&]<std::size_t... K>(std::index_sequence<K...>) {
+                (placeColumnsOutside<Block, K>(jacobian, block, stateBlock), ...);
+            }(std::make_index_sequence<StateCount>{});
+            return withInputBlocks(std::move(returned.value), std::move(stateBlock), jacobian);
+        }
+    }
+
+    /** Writes the columns of \a jacobian, the function's, that are block \a K's of the state read to \a stateBlock,
+     * splitOutside()'s, unless the block lies within the one that \a Block names, whose rows are \a block.
+     */
+    template <typename Block, std::size_t K, typename J, typename StateBlock>
+    void
+    placeColumnsOutside(
+        [[maybe_unused]] J const & jacobian,
+        [[maybe_unused]] BlockRows const & block,
+        [[maybe_unused]] StateBlock & stateBlock
+    ) const
+    {
+        constexpr std::size_t I = stateItems(K);
+        if constexpr (blockOutside<Block, I>())
+        {
+            constexpr int Size = rowsAtCompileTime<true, typename Item<I>::NameType>;
+            Eigen::Index const start = m_reads.differenceRows(K).start;
+            middleColsOf<Size>(stateBlock, start < block.start ? start : start - block.size, m_differenceRows[I].size) =
+                middleColsOf<Size>(jacobian, m_differenceRows[I].start, m_differenceRows[I].size);
         }
     }
 

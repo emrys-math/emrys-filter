@@ -327,7 +327,8 @@ struct RbForm<GaussianParams<Space_, Scalar_>>
 
     /** \returns the whole state in \a space with mean \a mean propagated by an affine step whose transition's columns
      * for the rest are \a columns, over \a rest, with \a noise added: \f$ F_r P_r F_r^T + Q \f$, its factors in the
-     * order \a order as step() gives them
+     * order \a order as step() gives them. Of the rest itself in place of a whole state, it is a step of the rest
+     * alone.
      */
     template <typename Rest, typename NoiseType, typename Order>
     [[nodiscard]] static Outcome
@@ -405,22 +406,31 @@ struct RbForm<GaussianParams<Space_, Scalar_>>
         return BlockDensity<Split>{std::move(block)};
     }
 
-    /** \returns \a prior, a whole state's propagation, updated by \a measurement, or the update's error */
+    /** \returns a copy of \a prior, a whole state's propagation, updated by \a measurement, or the update's error */
     template <typename M>
     [[nodiscard]] static std::expected<ProposalUpdate<Form>, NumericError>
     updated(Form const & prior, M const & measurement)
     {
-        auto update = Emrys::update(prior, measurement);
-        if (!update)
-        {
-            return std::unexpected{update.error()};
-        }
+        constexpr bool OneBranch = MeasuredUpdate<Form, M>::BranchCount == 1;
         static_assert(
-            std::remove_cvref_t<decltype(*update)>::BranchCount == 1,
+            OneBranch,
             "a Rao-Blackwellized particle filter's step() proposes by a measurement with noise of one component"
         );
-        Scalar_ const logLikelihood = update->logLikelihood();
-        return ProposalUpdate<Form>{std::move(update->branches.front().posterior), logLikelihood};
+        if constexpr (OneBranch)
+        {
+            auto posterior = prior;
+            auto const update = updateInPlace<true>(posterior, measurement);
+            if (!update)
+            {
+                return std::unexpected{update.error()};
+            }
+            Scalar_ const logLikelihood = update->logLikelihood();
+            return ProposalUpdate<Form>{std::move(posterior), logLikelihood};
+        }
+        else
+        {
+            return std::unexpected{NumericError::NotPositiveDefinite};
+        }
     }
 
     /** Writes \a spread, a covariance, to \a matrix, square over its differences, for unpacked() to read. */

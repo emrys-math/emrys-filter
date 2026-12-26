@@ -655,10 +655,11 @@ public:
      *
      * The components' parameters must be finite: a NaN in a component's mean gives its update a
      * log-likelihood of NaN while its innovation covariance stays positive definite, so no error
-     * is returned for it. Under Collapse or Select that is an assertion, and a build without
-     * assertions accepts the update with a NaN weight on that component and a NaN log-likelihood,
-     * and the next update returns the WeightError of those weights; under Keep the posterior's
-     * weights cannot be normalized, so the measurement is rejected with the state as it was.
+     * is returned for it. Under Collapse or Select, and under Keep with noise of one component, that
+     * is an assertion, and a build without assertions accepts the update with a NaN weight on that
+     * component and a NaN log-likelihood, and the next update returns the WeightError of those
+     * weights; under Keep with mixture noise the posterior's weights cannot be normalized, so the
+     * measurement is rejected with the state as it was.
      * Both return and terminate (tests/assert_override.cpp).
      *
      * \returns each component's update before reduction, the observation's log-likelihood under
@@ -757,8 +758,19 @@ public:
         else
         {
             // The reweighting reads each component's likelihood, so the recursion computes it
-            // from the gain's factorization (decisions.md [innovation-statistics]).
-            auto const reading = internal::WithStatistics<std::remove_cvref_t<decltype(reducing)>>{reducing};
+            // from the gain's factorization (decisions.md [innovation-statistics]). A Gaussian component whose
+            // update has one branch keeps it where it is, whether the policy collapses it or keeps it.
+            auto const & keepingOne = [&]() -> decltype(auto) {
+                if constexpr (isGaussian<ComponentType>)
+                {
+                    return internal::oneBranchPolicy(reducing);
+                }
+                else
+                {
+                    return (reducing);
+                }
+            }();
+            auto const reading = internal::WithStatistics<std::remove_cvref_t<decltype(keepingOne)>>{keepingOne};
             if constexpr (stagesUpdate<M>)
             {
                 // One call of the model's batched function per batch of the components' means or sigma
@@ -915,7 +927,8 @@ private:
     /** Whether \a Policy may keep several of a %Gaussian component's branches, as Keep does, so
      * that one prior component becomes several posterior ones and the update goes through the
      * branches rather than through the recursion: any policy but one that returns the component it
-     * keeps, or a Gate over one (see internal::keepsOne).
+     * keeps, or a Gate over one (see internal::keepsOne). Keep, or a Gate over it, keeps several only where the update
+     * has several branches (see internal::oneBranchPolicy()).
      */
     template <typename M, typename Policy>
     [[nodiscard]] static consteval bool
@@ -927,7 +940,8 @@ private:
                 std::declval<ComponentType const &>(),
                 std::declval<M const &>()
             ))::value_type;
-            return !internal::keepsOne<Policy, typename Measured::Container, ComponentType>;
+            return !internal::keepsOne<Policy, typename Measured::Container, ComponentType>
+                && !(internal::keepsEvery<Policy> && Measured::BranchCount == 1);
         }
         else
         {

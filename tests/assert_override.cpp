@@ -324,8 +324,9 @@ TEST(AssertOverride, RbParticleFilterReturnsTheErrorOfWeightsThatCannotBeNormali
 // keeps a nonzero weight, and a build without assertions returns: under Collapse the update is accepted, the NaN
 // component's weight is NaN and the evidence is NaN, and the weights of the others are as the reweighting left them,
 // not normalized; the next update returns the WeightError of those weights, and the mixture can still be propagated.
-// Under Keep the branch of the NaN component fails the posterior's normalization, so the measurement is rejected with
-// the weights and components as they were. The two routes differ, and neither is undefined.
+// Under Keep, noise of one component gives one branch, which is the component updated, as under Collapse; the branches
+// of mixture noise fail the posterior's normalization, so the measurement is rejected with the weights and components
+// as they were. The two routes differ, and neither is undefined.
 TEST(AssertOverride, MixtureFilterWithANanComponentMeanReturnsThroughCollapseAndKeep)
 {
     double const nan = std::numeric_limits<double>::quiet_NaN();
@@ -354,7 +355,15 @@ TEST(AssertOverride, MixtureFilterWithANanComponentMeanReturnsThroughCollapseAnd
 
     auto keeping = Emrys::GaussianMixtureFilter{Emrys::Constant<Position>{}, mixture};
     AssertOverride::failures = 0;
-    auto const kept = keeping.update(positionFix(), Emrys::reductions::keep());
+    auto noise = Emrys::GaussianMixtureParams<Emrys::Linear<1>>{Emrys::Linear<1>{}};
+    noise.add(std::log(0.9), Vector1{0.0}, Vector1{1.0});
+    noise.add(std::log(0.1), Vector1{0.0}, Vector1{9.0});
+    auto const robust = Emrys::measurementModel(
+        Emrys::affine(Emrys::on<Position>(Vector1{1.0})),
+        Emrys::additiveNoise(std::move(noise))
+    );
+    auto const kept =
+        keeping.update(Emrys::observe(Emrys::methods::linearized(), robust, Vector1{0.5}), Emrys::reductions::keep());
     EXPECT_EQ(AssertOverride::failures, 0);
     ASSERT_TRUE(kept);
     EXPECT_FALSE(kept->accepted);
@@ -365,6 +374,14 @@ TEST(AssertOverride, MixtureFilterWithANanComponentMeanReturnsThroughCollapseAnd
     EXPECT_EQ(keeping.state()[1].logWeight, std::log(0.5));
     EXPECT_EQ(keeping.state()[0].component.mean(), Vector1{0.0});
     EXPECT_TRUE(std::isnan(keeping.state()[1].component.mean()(0)));
+
+    auto keepingOne = Emrys::GaussianMixtureFilter{Emrys::Constant<Position>{}, mixture};
+    AssertOverride::failures = 0;
+    auto const one = keepingOne.update(positionFix(), Emrys::reductions::keep());
+    EXPECT_EQ(AssertOverride::failures, 1);
+    ASSERT_TRUE(one);
+    EXPECT_TRUE(one->accepted);
+    EXPECT_TRUE(std::isnan(keepingOne.state()[1].logWeight));
 }
 
 // A Gamma's shape or scale that is not positive and finite fails in each factory, and the Gamma

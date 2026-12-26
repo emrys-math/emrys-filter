@@ -759,6 +759,22 @@ inline constexpr bool isGate<reductions::Gate<Inner, Scalar>> = true;
 
 /// \endcond
 
+/** Whether \a Policy is a Gate over Keep. */
+template <typename Policy>
+inline constexpr bool keepsUnderGate = false;
+
+/// \cond INTERNAL_SPECIALIZATIONS
+template <typename Scalar>
+inline constexpr bool keepsUnderGate<reductions::Gate<reductions::Keep, Scalar>> = true;
+
+/// \endcond
+
+/** Whether \a Policy keeps every branch, or every one that a gate passes: Keep, or a Gate over it, which of one
+ * branch keep that branch or nothing.
+ */
+template <typename Policy>
+inline constexpr bool keepsEvery = std::is_same_v<Policy, reductions::Keep> || keepsUnderGate<Policy>;
+
 /** \a policy for an update whose branches' innovations all have the number of coordinates that
  * \a dimension() returns, with its quantile computed once: a Gate becomes the Gate in \a Scalar, the
  * update's, given the threshold that Gate::operator() would compute for each reduction, bit for bit,
@@ -825,6 +841,33 @@ template <typename Policy>
 inline constexpr bool isOneBranchInPlacePolicy<WithStatistics<Policy>> = isOneBranchInPlacePolicy<Policy>;
 
 /// \endcond
+
+/** \returns \a policy as it reduces an update of one branch: Collapse for Keep, and for a Gate over Keep, which holds
+ * its threshold (withThresholds()), that Gate over Collapse, so that a filter of several components conditions each
+ * where it is (isOneBranchInPlacePolicy) rather than making a branch to keep; and any other policy itself
+ */
+template <typename Policy>
+[[nodiscard]] decltype(auto)
+oneBranchPolicy(Policy const & policy)
+{
+    if constexpr (std::is_same_v<Policy, reductions::Keep>)
+    {
+        return reductions::Collapse{};
+    }
+    else if constexpr (keepsUnderGate<Policy>)
+    {
+        EMRYS_FILTER_ASSERT(!GateAccess::givenProbability(policy) && "the gate must hold its threshold");
+        using Scalar = typename Policy::Scalar;
+        return reductions::Gate<reductions::Collapse, Scalar>{
+            NisThreshold<Scalar>{policy.template threshold<Scalar>(0)},
+            reductions::Collapse{}
+        };
+    }
+    else
+    {
+        return (policy);
+    }
+}
 
 /** The acceptor (see AcceptEvery) by which a Gate decides an update of one branch in place: it
  * accepts an innovation whose NIS is within the gate's threshold for its dimension, the test

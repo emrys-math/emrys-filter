@@ -1898,7 +1898,7 @@ private:
                 return WholeForm::orderOf(split);
             }
         }();
-        auto const propagateGiven = wholePropagation(noise, order, propagate, inputs...);
+        [[maybe_unused]] auto const propagateGiven = wholePropagation(noise, order, propagate, inputs...);
 
         m_moved.resize(std::size_t(sampledSize * drawn));
         auto moved = Eigen::Map<BlockSamples>{m_moved.data(), sampledSize, drawn};
@@ -2031,7 +2031,7 @@ private:
                     return conditionals;
                 }
             }();
-            auto const conditionOn = [&](Eigen::Index i, auto const & propagated) {
+            [[maybe_unused]] auto const conditionOn = [&](Eigen::Index i, auto const & propagated) {
                 auto mean =
                     internal::uninitialized<typename Moments<typename StateType::RestSpace, Scalar_>::VectorType>();
                 auto conditioning = conditioningOf(propagated);
@@ -2144,6 +2144,39 @@ private:
                     return result;
                 }
                 conditionals.swap(m_posterior);
+            }
+            else if constexpr (independent && internal::cachesTransition<Model_>)
+            {
+                // Each particle's Gaussian takes the step of the rest alone, by the rest's block of the transition and
+                // of the noise, taken once: the rows of the block it is independent of are never formed.
+                using RestMatrix = typename ConditionalType::MatrixType;
+                using RestForm = internal::RbForm<ConditionalType>;
+                auto const & rest = split.restDifferenceIndices();
+                internal::RestColumnsOf<ConditionalType, ConditionalType> const transition =
+                    m_steps.model().transition()(rest, rest);
+                RestMatrix const restNoise =
+                    internal::denseCovariance<typename Moments<Space_, Scalar_>::MatrixType>(processNoise)(rest, rest);
+                auto const added = internal::wholeNoise<ConditionalType>(restNoise);
+                auto const draw =
+                    internal::IndependentConditioning<std::remove_cvref_t<decltype(blockRoot)>, internal::NoCache>{
+                        blockRoot,
+                        {}
+                    };
+                internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
+                    auto & conditional = conditionals.conditional(i);
+                    auto mean = propagate(split.assemble(conditional.mean(), m_state.particle(i)));
+                    normalizeValues(space, mean);
+                    auto restMean = internal::uninitialized<typename ConditionalType::VectorType>();
+                    place(i, draw, mean, restMean);
+                    conditional = RestForm::affineStep(
+                        split.restSpace(),
+                        std::move(restMean),
+                        transition,
+                        conditional,
+                        added,
+                        internal::StateOrder{}
+                    );
+                });
             }
             else
             {

@@ -1492,27 +1492,30 @@ private:
         {
             auto const updateMode = [&](auto const & measurement,
                                         Eigen::Index component) -> std::expected<void, NumericError> {
-                if constexpr (IsForm)
-                {
-                    static_assert(
-                        internal::isCollapsePolicy<Policy>,
-                        "a square-root form has one branch and takes the Collapse policy alone; gating and selection "
-                        "among noise components are the covariance form's (decisions.md [gaussian-forms])"
-                    );
-                    auto updated = state.updateConditional(m, [&](ComponentType & conditional) {
+                // Conditions the mode's component where it is, its update having one branch, which accept, an
+                // acceptor, decides on, and puts what it returns in the mode's slot of the result.
+                [[maybe_unused]] auto const updateOne = [&](ComponentType & conditional,
+                                                            auto const & accept) -> std::expected<void, NumericError> {
+                    auto updated = [&] {
                         if constexpr (internal::GivenMeasurementLike<std::remove_cvref_t<decltype(measurement)>>)
                         {
                             return internal::updateInPlaceGiven<true>(
                                 conditional,
                                 measurement.overRest,
-                                measurement.value
+                                measurement.value,
+                                accept
                             );
                         }
                         else
                         {
-                            return internal::updateInPlace<true>(conditional, measurement);
+                            return internal::updateInPlace<true>(
+                                conditional,
+                                measurement,
+                                internal::NoReference{},
+                                accept
+                            );
                         }
-                    });
+                    }();
                     if (!updated)
                     {
                         result.accepted = false;
@@ -1520,8 +1523,9 @@ private:
                     }
                     labelComponent(*updated, component);
                     updated->branches.front().mode = m;
-                    logLikelihoods(m) = updated->logLikelihood();
-                    result.accepted = true;
+                    logLikelihoods(m) =
+                        updated->accepted ? updated->logLikelihood() : -Eigen::NumTraits<Scalar>::infinity();
+                    result.accepted = result.accepted || updated->accepted;
                     if (std::size_t(m) == result.modes.size())
                     {
                         result.modes.push_back(std::move(*updated));
@@ -1530,6 +1534,25 @@ private:
                     {
                         result.modes[std::size_t(m)] = std::move(*updated);
                     }
+                    return {};
+                };
+                if constexpr (IsForm)
+                {
+                    static_assert(
+                        internal::isCollapsePolicy<Policy>,
+                        "a square-root form has one branch and takes the Collapse policy alone; gating and selection "
+                        "among noise components are the covariance form's (decisions.md [gaussian-forms])"
+                    );
+                    return state.updateConditional(m, [&](ComponentType & conditional) {
+                        return updateOne(conditional, internal::AcceptEvery{});
+                    });
+                }
+                else if constexpr (internal::isOneBranchInPlacePolicy<Policy> && ModeUpdate::BranchCount == 1)
+                {
+                    // One branch is conditioned where the mode's posterior is kept, with no branch to reduce
+                    // (decisions.md [borrowed-intermediates]).
+                    scratch.posterior.push_back(state.conditional(m));
+                    return updateOne(scratch.posterior.back(), internal::oneBranchAcceptor(policy));
                 }
                 else
                 {
@@ -1567,8 +1590,8 @@ private:
                         result.accepted = false;
                         return updated;
                     }
+                    return {};
                 }
-                return {};
             };
             if (auto const updated = withMeasurement(m, updateMode); !updated)
             {

@@ -532,6 +532,51 @@ updateGivenShared(
     }
 }
 
+/** Conditions each point's %Gaussian in the form it has, as its own Kalman filter whose update has one branch: copies
+ * it to its place in \a posterior and conditions it there by <tt>updateOne(own, i, sampled)</tt>, \a i the point's
+ * index and \a sampled its value, which returns a \c std::expected of a FilterUpdate; and writes the update's
+ * log-likelihood and NIS to \a result, leaving a point whose update is not accepted rejected, its %Gaussian the prior's
+ * (decisions.md [borrowed-intermediates]). The points are a for-each under \a executionPolicy.
+ *
+ * \returns nothing, or the error of the first point whose update failed, with \a posterior unspecified
+ */
+template <ExecutionPolicy P, typename Points, typename Store, typename Likelihoods, typename UpdateOne>
+[[nodiscard]] std::expected<void, GaussianError>
+updateEachInPlace(
+    P && executionPolicy,
+    Points const & points,
+    Store const & conditionals,
+    Likelihoods & result,
+    Store & posterior,
+    UpdateOne const & updateOne
+)
+{
+    forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
+        typename Store::ConditionalType & own = posterior.conditional(i);
+        own = conditionals.conditional(i);
+        // MSVC loses i in a nested generic lambda that captures it implicitly, so it's named.
+        auto const updated = withPoint(points, i, [&, i](auto const & sampled) {
+            return updateOne(own, i, sampled);
+        });
+        if (!updated)
+        {
+            result.errorData[std::size_t(i)] = updated.error();
+            return;
+        }
+        if (i == 0)
+        {
+            result.innovationSize = updated->innovationSize();
+        }
+        if (!updated->accepted)
+        {
+            return;
+        }
+        result.nisData[std::size_t(i)] = updated->branches.front().nis();
+        result.logLikelihoodData[std::size_t(i)] = updated->logLikelihood();
+    });
+    return result.firstError();
+}
+
 /** updateGivenEach() of points that each hold a covariance, with the measurement resolved as \a f, after \a posterior
  * and
  * \a result have been sized: the function called once per batch of points where that serves them.
@@ -610,51 +655,72 @@ updateCovariancesGivenEach(
             return NoReference{};
         }
     }();
-    forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
-        // MSVC loses i in a nested generic lambda that captures it implicitly, so it's named.
-        auto updated = withPoint(points, i, [&, i](auto const & sampled) {
-            if constexpr (staged || stagedPoints)
-            {
-                return updateBranchesWith<true>(conditionals.conditional(i), f, sampled, evaluations.given(i));
-            }
-            else
-            {
-                return updateBranchesWith<true>(conditionals.conditional(i), f, sampled);
-            }
-        });
-        if (!updated)
+    // Point i's evaluation, made in the batches above, or NoReference where its update calls the model.
+    auto const givenAt = [&]([[maybe_unused]] Eigen::Index i) {
+        if constexpr (staged || stagedPoints)
         {
-            result.errorData[std::size_t(i)] = updated.error();
-            return;
+            return evaluations.given(i);
         }
-        auto & measured = *updated;
-        if (i == 0)
+        else
         {
-            result.innovationSize = measured.innovationSize();
+            return NoReference{};
         }
-        static_assert(
-            ReductionPolicy<Policy, std::remove_cvref_t<decltype(measured)>, ConditionalType>,
-            "a Rao-Blackwellized filter keeps one Gaussian per point, so its policy must keep one: "
-            "Collapse, Select, or a Gate over them"
+    };
+    if constexpr (isOneBranchInPlacePolicy<Policy> && !std::remove_cvref_t<decltype(f.resolved())>::MixtureNoise)
+    {
+        auto const accept = oneBranchAcceptor(policy);
+        return updateEachInPlace(
+            std::forward<P>(executionPolicy),
+            points,
+            conditionals,
+            result,
+            posterior,
+            [&](ConditionalType & own, Eigen::Index i, auto const & sampled) {
+                return updateInPlaceGiven<true>(own, f, sampled, accept, givenAt(i));
+            }
         );
-        // The policy writes what it keeps to the point's posterior.
-        auto out = OneComponentOutput<ConditionalType, typename std::remove_cvref_t<decltype(measured)>::Scalar>{
-            posterior.conditional(i)
-        };
-        reduceInto(policy, std::move(measured.branches), out);
-        if (!out.added)
-        {
-            posterior.conditional(i) = conditionals.conditional(i);
-            return;
-        }
-        auto const best = std::ranges::max_element(measured.branches, [](auto const & a, auto const & b) {
-            return a.logWeight < b.logWeight;
+    }
+    else
+    {
+        forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
+            // MSVC loses i in a nested generic lambda that captures it implicitly, so it's named.
+            auto updated = withPoint(points, i, [&, i](auto const & sampled) {
+                return updateBranchesWith<true>(conditionals.conditional(i), f, sampled, givenAt(i));
+            });
+            if (!updated)
+            {
+                result.errorData[std::size_t(i)] = updated.error();
+                return;
+            }
+            auto & measured = *updated;
+            if (i == 0)
+            {
+                result.innovationSize = measured.innovationSize();
+            }
+            static_assert(
+                ReductionPolicy<Policy, std::remove_cvref_t<decltype(measured)>, ConditionalType>,
+                "a Rao-Blackwellized filter keeps one Gaussian per point, so its policy must keep one: "
+                "Collapse, Select, or a Gate over them"
+            );
+            // The policy writes what it keeps to the point's posterior.
+            auto out = OneComponentOutput<ConditionalType, typename std::remove_cvref_t<decltype(measured)>::Scalar>{
+                posterior.conditional(i)
+            };
+            reduceInto(policy, std::move(measured.branches), out);
+            if (!out.added)
+            {
+                posterior.conditional(i) = conditionals.conditional(i);
+                return;
+            }
+            auto const best = std::ranges::max_element(measured.branches, [](auto const & a, auto const & b) {
+                return a.logWeight < b.logWeight;
+            });
+            result.nisData[std::size_t(i)] = (*best).nis();
+            // The point is weighted by the likelihood of the branches what it kept stands for.
+            result.logLikelihoodData[std::size_t(i)] = measured.logLikelihood() + out.logWeight;
         });
-        result.nisData[std::size_t(i)] = (*best).nis();
-        // The point is weighted by the likelihood of the branches what it kept stands for.
-        result.logLikelihoodData[std::size_t(i)] = measured.logLikelihood() + out.logWeight;
-    });
-    return result.firstError();
+        return result.firstError();
+    }
 }
 
 /** Conditions each point's %Gaussian on \a measurement given the point, each as its own Kalman
@@ -675,9 +741,10 @@ updateCovariancesGivenEach(
  * The general case of \ref Doucet2000 "Doucet et al. (2000)": one Kalman update per particle,
  * through update(prior, measurement, given).
  *
- * A point that holds factors of its covariance, in the square-root or U-D form, is updated in its form
- * (updateInPlaceGiven()), each calling the model itself, and its one branch is kept or rejected by \a policy as a
- * KalmanFilter's in that form is.
+ * Where the update has one branch, as noise of one component gives, and \a policy is Collapse, Select, or a Gate over
+ * them, each point's %Gaussian is conditioned where its posterior is kept, with no branch made to reduce
+ * (updateEachInPlace()). A point that holds factors of its covariance, in the square-root or U-D form, is always
+ * updated so, in its form, each calling the model itself.
  *
  * \returns nothing, or the error of the first point whose update failed, with \a posterior
  *          unspecified (decisions.md [innovation-cholesky])
@@ -727,29 +794,16 @@ updateGivenEach(
         );
         static_cast<void>(scratch);
         auto const accept = oneBranchAcceptor(policy);
-        forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
-            ConditionalType & own = posterior.conditional(i);
-            own = conditionals.conditional(i);
-            auto const updated = withPoint(points, i, [&](auto const & sampled) {
+        return updateEachInPlace(
+            std::forward<P>(executionPolicy),
+            points,
+            conditionals,
+            result,
+            posterior,
+            [&](ConditionalType & own, Eigen::Index, auto const & sampled) {
                 return updateInPlaceGiven<true>(own, f, sampled, accept);
-            });
-            if (!updated)
-            {
-                result.errorData[std::size_t(i)] = updated.error();
-                return;
             }
-            if (i == 0)
-            {
-                result.innovationSize = updated->innovationSize();
-            }
-            if (!updated->accepted)
-            {
-                return;
-            }
-            result.nisData[std::size_t(i)] = updated->branches.front().nis();
-            result.logLikelihoodData[std::size_t(i)] = updated->logLikelihood();
-        });
-        return result.firstError();
+        );
     }
     else
     {
