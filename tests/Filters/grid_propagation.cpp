@@ -1,4 +1,4 @@
-// The propagation of a point-mass filter whose process model moves the gridded block ([rb-point-mass]): the cells'
+// The propagation of a point-mass filter whose process model moves the sampled block ([rb-point-mass]): the cells'
 // probabilities and Gaussians are the sums of Pocoma et al. (2023), Algorithm 1, computed by hand over a small grid,
 // with and without a rest; a run on a linear Gaussian model matches the Kalman filter, over the whole state and
 // Rao-Blackwellized, with a time step, a fixed step, and Steps{n}; a sure input moves the block; a pruned cell that

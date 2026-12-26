@@ -82,7 +82,7 @@ inline constexpr bool isWholeStateGrid = [] {
  */
 template <typename Grid, typename Model>
 consteval bool
-movesGriddedBlock()
+movesSampledBlock()
 {
     if constexpr (!isPointGrid<Grid> || std::is_same_v<Model, NoProcessModel> || isSwitchingPointModel<Model>)
     {
@@ -94,7 +94,7 @@ movesGriddedBlock()
     }
     else if constexpr (requires { typename Model::ModelType; })
     {
-        return movesGriddedBlock<Grid, typename Model::ModelType>();
+        return movesSampledBlock<Grid, typename Model::ModelType>();
     }
     else if constexpr (!requires { Model::template has<NamedArgumentKind::writes>; })
     {
@@ -111,7 +111,7 @@ movesGriddedBlock()
 }
 
 /** The space that a point-mass filter's process model writes: the rest of the state, or the whole state where the
- * model moves the gridded block. It has no type where \a Grid is no grid, so that a deduction guide naming it drops
+ * model moves the sampled block. It has no type where \a Grid is no grid, so that a deduction guide naming it drops
  * out.
  */
 template <typename Grid, typename Model>
@@ -124,7 +124,7 @@ template <typename Grid, typename Model>
 struct GridStepSpaceOf<Grid, Model>
 {
     using type =
-        std::conditional_t<movesGriddedBlock<Grid, Model>(), typename Grid::SpaceType, typename Grid::RestSpace>;
+        std::conditional_t<movesSampledBlock<Grid, Model>(), typename Grid::SpaceType, typename Grid::RestSpace>;
 };
 
 /// \endcond
@@ -139,7 +139,7 @@ using GridStepSpace = typename GridStepSpaceOf<Grid, Model>::type;
  */
 template <typename Grid, typename Model>
 using GridCovarianceFor = std::conditional_t<
-    movesGriddedBlock<Grid, Model>() && !isWholeStateGrid<Grid>,
+    movesSampledBlock<Grid, Model>() && !isWholeStateGrid<Grid>,
     PerPointCovariance,
     PointCovarianceFor<Model>>;
 
@@ -244,7 +244,7 @@ private:
  *
  * update() updates each cell's %Gaussian given its
  * center (see update(prior, measurement, given)) and multiplies each cell's probability by
- * \f$ p(z \mid c) \f$, so measurements nonlinear in the fixed block, such as ranges or a terrain
+ * \f$ p(z \mid c) \f$, so measurements nonlinear in the sampled block, such as ranges or a terrain
  * map, weigh the cells exactly, while the rest gets Kalman updates.
  *
  * Where the model moves the block, propagate() is the published filter's, \ref Pocoma2023 "Pocoma et al. (2023)",
@@ -271,10 +271,10 @@ private:
  * most probable cell, gives the innovation covariance and gain for all of them, and each cell
  * costs an evaluation of the measurement function and a mean update. This is exact when the dynamics and
  * the measurement are affine in the rest of the state with the same Jacobian in every cell; the
- * measurement may depend on the fixed block arbitrarily. Its noise must be one %Gaussian. With
+ * measurement may depend on the sampled block arbitrarily. Its noise must be one %Gaussian. With
  * PerPointCovariance, each cell is its own Kalman filter, its measurement transformed and its
  * branches reduced by a policy (Collapse, Select, or a Gate) as a KalmanFilter's are. A
- * measurement known only by its likelihood of the fixed block (a model with logLikelihood(g) and
+ * measurement known only by its likelihood of the sampled block (a model with logLikelihood(g) and
  * no function) multiplies each cell's probability by it and leaves the Gaussians alone.
  *
  * Each update evaluates the measurement at a cell's center, as the point-mass filter of
@@ -292,7 +292,7 @@ private:
  *
  * Only live cells are stored, and a cell whose probability becomes zero is removed. The caller
  * keeps the number of live cells in bounds through state() (see \ref Upkeep): PruneBelow,
- * PruneTail, and PruneToSize remove the improbable cells. The cells don't split: to resolve a fixed block
+ * PruneTail, and PruneToSize remove the improbable cells. The cells don't split: to resolve a sampled block
  * more finely where the probability has gathered, an RbParticleFilter over a static block holds a kernel per
  * particle that a resampler splits (decisions.md [resampler-shape]).
  *
@@ -370,17 +370,17 @@ class RbPointMassFilter
     /** Whether the grid covers the whole state, so that nothing is left %Gaussian. */
     static constexpr bool WholeState = internal::isWholeStateGrid<Grid_>;
 
-    /** Whether the process model moves the gridded block, so that propagate() passes probability between cells. */
-    static constexpr bool MovesBlock = internal::movesGriddedBlock<Grid_, Model_>();
+    /** Whether the process model moves the sampled block, so that propagate() passes probability between cells. */
+    static constexpr bool MovesBlock = internal::movesSampledBlock<Grid_, Model_>();
 
     static_assert(
         !MovesBlock || Grid_::Regular,
-        "a process model that moves the gridded block needs a regular grid, regularGrid(): the sum over cells that "
+        "a process model that moves the sampled block needs a regular grid, regularGrid(): the sum over cells that "
         "propagates it gives each the same volume (decisions.md [rb-point-mass])"
     );
     static_assert(
         !MovesBlock || WholeState || !Shared,
-        "a process model that moves the gridded block merges the Gaussians that reach each cell, which gives each a "
+        "a process model that moves the sampled block merges the Gaussians that reach each cell, which gives each a "
         "covariance of its own: pass PerPointCovariance (decisions.md [rb-point-mass])"
     );
 
@@ -610,7 +610,7 @@ public:
         return m_steps.method();
     }
 
-    /** Moves the gridded block and the rest forward by \a dt, any TimeStep (see \ref Time), through the process
+    /** Moves the sampled block and the rest forward by \a dt, any TimeStep (see \ref Time), through the process
      * model, which writes the whole state, with \a inputs passed as in Emrys::propagate(): every cell's probability
      * and %Gaussian become those that the live cells' propagations give it (see the class). A PointMassFilter takes
      * sure inputs alone.
@@ -643,7 +643,7 @@ public:
         return moveBetweenCells(policy, resolved, internal::particleNoise(resolved.template noise<Scalar>(step)), step);
     }
 
-    /** Moves the gridded block and the rest forward by the fixed-step model's step, as propagate(dt, inputs...) does,
+    /** Moves the sampled block and the rest forward by the fixed-step model's step, as propagate(dt, inputs...) does,
      * and returns what it does.
      */
     template <typename... Inputs>
@@ -673,7 +673,7 @@ public:
         return moveBetweenCells(policy, resolved, internal::particleNoise(model.noise()), model.timeStep());
     }
 
-    /** Moves the gridded block and the rest forward by \a steps of the fixed-step model, as that many calls of
+    /** Moves the sampled block and the rest forward by \a steps of the fixed-step model, as that many calls of
      * propagate(inputs...) do, with \a inputs at every step.
      *
      * \returns nothing, or the first failed step's error, with the state as the steps before it left it
@@ -1037,12 +1037,12 @@ public:
             return updateCells(
                 std::forward<P>(executionPolicy),
                 m_steps.template emptyGivenUpdate<M, SpaceType, PathType>(get_allocator(), modeCount()),
-                [&](auto & cell, auto const & pinned, auto & cellResult) {
-                    using Value = std::remove_cvref_t<decltype(pinned)>;
+                [&](auto & cell, auto const & sampled, auto & cellResult) {
+                    using Value = std::remove_cvref_t<decltype(sampled)>;
                     return m_steps.update(
                         cell,
                         measurement,
-                        GivenBlock<SpaceType, PathType, Value>{m_state.grid().space(), pinned},
+                        GivenBlock<SpaceType, PathType, Value>{m_state.grid().space(), sampled},
                         reducing,
                         cellResult
                     );
@@ -1052,15 +1052,15 @@ public:
         }
         else if constexpr (Switching)
         {
-            auto const f = internal::PinnedMeasurement<Scalar, SpaceType, typename Grid_::PathType, M>{
+            auto const f = internal::BlockGivenMeasurement<Scalar, SpaceType, typename Grid_::PathType, M>{
                 m_state.grid().space(),
                 measurement
             };
             return updateCells(
                 std::forward<P>(executionPolicy),
                 m_steps.template emptyGivenUpdate<M, SpaceType, typename Grid_::PathType>(get_allocator(), modeCount()),
-                [&](auto & cell, auto const & pinned, auto & cellResult) {
-                    return m_steps.updateGiven(cell, f, pinned, reducing, cellResult);
+                [&](auto & cell, auto const & sampled, auto & cellResult) {
+                    return m_steps.updateGiven(cell, f, sampled, reducing, cellResult);
                 },
                 result
             );
@@ -1146,8 +1146,8 @@ private:
         return m_steps.modeSpace().cardinality();
     }
 
-    /** Updates each live cell's hybrid where it is by \a updateCell(cell, pinned, cellResult), with
-     * the cell's center as \a pinned and \a cellResult reused from cell to cell, then
+    /** Updates each live cell's hybrid where it is by \a updateCell(cell, sampled, cellResult), with
+     * the cell's center as \a sampled and \a cellResult reused from cell to cell, then
      * reweights the cells by their evidence as finish() does. A cell no mode accepts keeps its
      * hybrid, which the recursion leaves as it was, and gets likelihood zero, so a measurement no
      * cell accepts leaves the state as it was. Nothing is copied to undo a failure (decisions.md
@@ -1182,23 +1182,23 @@ private:
         return finish<false>(std::forward<P>(policy), result);
     }
 
-    using PinnedVector = typename Grid_::PinnedVector;               ///< a value of the gridded block
+    using SampledVector = typename Grid_::SampledVector;             ///< a value of the sampled block
     using RestMoments = Moments<typename Grid_::RestSpace, Scalar>;  ///< a mean and covariance of the rest
-    /** A gain from the gridded block's differences to the rest's. */
+    /** A gain from the sampled block's differences to the rest's. */
     using BlockGain = internal::MatrixOf<
         Scalar,
         RestMoments::DifferenceDimensionAtCompileTime,
-        Moments<typename Grid_::PinnedSpace, Scalar>::DifferenceDimensionAtCompileTime,
+        Moments<typename Grid_::SampledSpace, Scalar>::DifferenceDimensionAtCompileTime,
         RestMoments::MaxDifferenceDimensionAtCompileTime,
-        Moments<typename Grid_::PinnedSpace, Scalar>::MaxDifferenceDimensionAtCompileTime>;
+        Moments<typename Grid_::SampledSpace, Scalar>::MaxDifferenceDimensionAtCompileTime>;
 
     /** A live cell's propagation over the whole state, as the cells it reaches read it: where it puts the block, and
      * the rest given the block there.
      */
     struct CellMove
     {
-        Scalar logWeight = 0;                                       ///< the cell's log-probability
-        GaussianParams<typename Grid_::PinnedSpace, Scalar> block;  ///< the block propagated, factorized
+        Scalar logWeight = 0;                                        ///< the cell's log-probability
+        GaussianParams<typename Grid_::SampledSpace, Scalar> block;  ///< the block propagated, factorized
         RestMoments rest{};  ///< the rest's propagated mean, and its covariance given the block
         BlockGain gain{};    ///< how the block's offset from its mean moves the rest's mean
 
@@ -1207,7 +1207,7 @@ private:
          * cell no source reaches is not live
          */
         [[nodiscard]] Scalar
-        logArrivalAt(PinnedVector const & center) const
+        logArrivalAt(SampledVector const & center) const
         {
             Scalar const reach = Scalar(-2) * Eigen::numext::log(Eigen::NumTraits<Scalar>::epsilon());
             Scalar const distance = internal::FactorizedGaussian::squaredMahalanobisDistance(block, center);
@@ -1233,10 +1233,10 @@ private:
     ) const
     {
         using WholeMoments = Moments<SpaceType, Scalar>;
-        constexpr int BlockValues = valueDimensionAtCompileTime<typename Grid_::PinnedSpace>;
-        constexpr int BlockDifferences = valueDimensionAtCompileTime<DifferenceSpace<typename Grid_::PinnedSpace>>;
+        constexpr int BlockValues = valueDimensionAtCompileTime<typename Grid_::SampledSpace>;
+        constexpr int BlockDifferences = valueDimensionAtCompileTime<DifferenceSpace<typename Grid_::SampledSpace>>;
         auto const & space = m_state.grid().space();
-        PinnedVector const pinned = m_state.center(i);
+        SampledVector const sampled = m_state.center(i);
         auto const whole = [&]() -> GaussianParams<SpaceType, Scalar> {
             if constexpr (WholeState)
             {
@@ -1246,13 +1246,13 @@ private:
                     "give it as a sure input, and its covariance as process noise"
                 );
                 typename WholeMoments::VectorType mean =
-                    propagate(split.assemble(m_state.conditional(i).mean(), pinned));
+                    propagate(split.assemble(m_state.conditional(i).mean(), sampled));
                 normalizeValues(space, mean);
                 return {space, std::move(mean), internal::denseCovariance<typename WholeMoments::MatrixType>(noise)};
             }
             else
             {
-                auto const step = internal::PinnedStep<Propagate, Split, PinnedVector>{propagate, split, pinned};
+                auto const step = internal::PointGivenStep<Propagate, Split, SampledVector>{propagate, split, sampled};
                 auto propagated = internal::transformBy(
                     m_steps.method(),
                     step,
@@ -1265,14 +1265,14 @@ private:
             }
         }();
         auto const & cov = whole.covarianceLower();
-        BlockRows const rows = split.pinnedRows();
-        BlockRows const differenceRows = split.pinnedDifferenceRows();
+        BlockRows const rows = split.sampledRows();
+        BlockRows const differenceRows = split.sampledDifferenceRows();
         auto move = CellMove{};
         move.logWeight = m_state.logWeight(i);
-        move.block = GaussianParams<typename Grid_::PinnedSpace, Scalar>{
-            split.pinnedSpace(),
-            PinnedVector{internal::middleRowsOf<BlockValues>(whole.mean(), rows.start, rows.size)},
-            typename Grid_::PinnedMatrix{internal::blockOf<BlockDifferences, BlockDifferences>(
+        move.block = GaussianParams<typename Grid_::SampledSpace, Scalar>{
+            split.sampledSpace(),
+            SampledVector{internal::middleRowsOf<BlockValues>(whole.mean(), rows.start, rows.size)},
+            typename Grid_::SampledMatrix{internal::blockOf<BlockDifferences, BlockDifferences>(
                 cov,
                 differenceRows.start,
                 differenceRows.start,
@@ -1286,7 +1286,7 @@ private:
         }
         if constexpr (!WholeState)
         {
-            auto conditioning = internal::pinnedConditioning(split, cov);
+            auto conditioning = internal::sampledConditioning(split, cov);
             move.rest.mean() = whole.mean()(split.restIndices());
             move.rest.covarianceLower() = std::move(conditioning.cov);
             move.gain = std::move(conditioning.gain);
@@ -1332,7 +1332,7 @@ private:
         // Each cell's probability, equations (21) and (22). The cells' volume is the same, so it is left to the total.
         m_batch.resize(std::size_t(grid.size()));
         internal::forEachIndex(policy, grid.size(), [&](Eigen::Index c) {
-            PinnedVector const center = grid.center(c);
+            SampledVector const center = grid.center(c);
             auto arriving = LogSumExp<Scalar>{};
             for (CellMove const & move : m_moves)
             {
@@ -1352,7 +1352,7 @@ private:
             // The rest at each live cell: the Gaussians conditioned on the block there, equations (23) and (24), merged
             // by their moments, equations (25) and (26).
             internal::forEachIndex(policy, m_state.size(), [&](Eigen::Index i) {
-                PinnedVector const center = m_state.center(i);
+                SampledVector const center = m_state.center(i);
                 m_state.m_conditionals.conditional(i) = ConditionalType{
                     split.restSpace(),
                     internal::mixtureMomentsIn<RestMoments>(
@@ -1365,7 +1365,7 @@ private:
                                 move.rest.mean(),
                                 internal::multiply(
                                     move.gain,
-                                    Emrys::minus(split.pinnedSpace(), center, move.block.mean()).eval()
+                                    Emrys::minus(split.sampledSpace(), center, move.block.mean()).eval()
                                 )
                             );
                             return mean;

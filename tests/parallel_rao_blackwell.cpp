@@ -281,7 +281,7 @@ TEST(Parallel, RbPointMassFilterMatchesSequential)
     check(PerPointCovariance{});
 }
 
-// The propagation of a model that moves the gridded block, a for-each over the live cells and one over the grid's,
+// The propagation of a model that moves the sampled block, a for-each over the live cells and one over the grid's,
 // agrees with Sequential's to the rounding of the total probability.
 TEST(Parallel, GridPropagationMatchesSequential)
 {

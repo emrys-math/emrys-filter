@@ -15,7 +15,7 @@
 using namespace EmrysTest::RbParticle;
 
 // The deduction guide picks the space, path, model, covariance form, and method from the
-// ParticleGaussian and optional method, and the state reports its pinned rows and the indices of
+// ParticleGaussian and optional method, and the state reports its sampled rows and the indices of
 // the rest.
 TEST(RbParticleFilter, DeducesItsTypeAndHoldsItsParts)
 {
@@ -33,7 +33,7 @@ TEST(RbParticleFilter, DeducesItsTypeAndHoldsItsParts)
     );
     static_assert(std::is_same_v<decltype(unscented)::MethodType, methods::Unscented<>>);
     EXPECT_EQ(filter.state().size(), 10);
-    EXPECT_EQ(filter.state().pinnedRows().start, 0);
+    EXPECT_EQ(filter.state().sampledRows().start, 0);
     EXPECT_EQ(filter.state().restIndices(), (Eigen::Vector2<Eigen::Index>{2, 3}));
     static_assert(std::is_same_v<decltype(unscented.method()), methods::Unscented<> const &>);
     EXPECT_EQ(&unscented.method(), &std::as_const(unscented).method());
@@ -125,7 +125,7 @@ TEST(ParticleGaussian, SelfAssignmentChangesNothing)
 }
 
 // particleGaussian<Position>() gives each particle one Gaussian over the rest, and a per-particle
-// state takes one per particle from any contiguous storage. The state reports its pinned space,
+// state takes one per particle from any contiguous storage. The state reports its sampled space,
 // the difference indices of the rest, and the total weight and effective sample size of its
 // particles, with or without a policy.
 TEST(ParticleGaussian, BuildsFromParticlesAndGaussians)
@@ -135,7 +135,7 @@ TEST(ParticleGaussian, BuildsFromParticlesAndGaussians)
     auto const shared = Emrys::particleGaussian<Position>(State{}, drawn.particles(), drawn.conditional(0));
     static_assert(std::is_same_v<decltype(shared), decltype(drawn)>);
     EXPECT_EQ(shared.conditional(2).mean(), drawn.conditional(0).mean());
-    EXPECT_EQ(shared.pinnedSpace(), Position{});
+    EXPECT_EQ(shared.sampledSpace(), Position{});
     EXPECT_EQ(shared.restDifferenceIndices(), (Eigen::Vector2<Eigen::Index>{2, 3}));
     EXPECT_NEAR(shared.logTotalWeight().value(), 0.0, 1e-15);
     EXPECT_NEAR(shared.logTotalWeight(Emrys::execution::sequential).value(), 0.0, 1e-15);

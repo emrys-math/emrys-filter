@@ -111,11 +111,11 @@ class BlockSplit
 {
 public:
 
-    /** The path naming the fixed block. */
+    /** The path naming the sampled block. */
     using PathType = Path_;
 
-    /** The space of the fixed block. */
-    using PinnedSpace = PathTag<Path_>;
+    /** The space of the sampled block. */
+    using SampledSpace = PathTag<Path_>;
 
     /** The space of the rest of the state, in order. */
     using RestSpace = typename ComplementOf<Space_, Path_>::type;
@@ -130,7 +130,7 @@ public:
 
     /** Splits \a space, resolving the block's and the rest's rows from its sizes. */
     explicit BlockSplit(Space_ const & space)
-        : m_pinned{pathBlock<Path_>(space)}
+        : m_sampled{pathBlock<Path_>(space)}
         , m_rest{complementOf<Path_>(space)}
         , m_rows{blockRows<Path_>(space)}
         , m_differenceRows{differenceBlockRows<Path_>(space)}
@@ -139,11 +139,11 @@ public:
         , m_restDifferenceIndices{outside<RestDifferenceIndices>(m_differenceRows, differenceDimension(space))}
     {}
 
-    /** \returns the space of the fixed block, with its parameters */
-    [[nodiscard]] PinnedSpace const &
-    pinnedSpace() const
+    /** \returns the space of the sampled block, with its parameters */
+    [[nodiscard]] SampledSpace const &
+    sampledSpace() const
     {
-        return m_pinned;
+        return m_sampled;
     }
 
     /** \returns the space of the rest of the state, in order */
@@ -153,9 +153,9 @@ public:
         return m_rest;
     }
 
-    /** \returns the fixed block's rows in a whole state's values */
+    /** \returns the sampled block's rows in a whole state's values */
     [[nodiscard]] BlockRows
-    pinnedRows() const
+    sampledRows() const
     {
         return m_rows;
     }
@@ -167,9 +167,9 @@ public:
         return m_restIndices;
     }
 
-    /** \returns the fixed block's rows in a whole state's differences, such as a covariance */
+    /** \returns the sampled block's rows in a whole state's differences, such as a covariance */
     [[nodiscard]] BlockRows
-    pinnedDifferenceRows() const
+    sampledDifferenceRows() const
     {
         return m_differenceRows;
     }
@@ -181,16 +181,16 @@ public:
         return m_restDifferenceIndices;
     }
 
-    /** \returns the whole state with the rest \a rest and the fixed block \a pinned, in the scalar
+    /** \returns the whole state with the rest \a rest and the sampled block \a sampled, in the scalar
      * type of \a rest
      */
     template <typename X, typename P>
     [[nodiscard]] auto
-    assemble(X const & rest, P const & pinned) const
+    assemble(X const & rest, P const & sampled) const
     {
         using T = ScalarOf<X>;
         EMRYS_FILTER_ASSERT(
-            rest.size() == m_restIndices.size() && pinned.size() == m_rows.size && "the blocks do not fit the space"
+            rest.size() == m_restIndices.size() && sampled.size() == m_rows.size && "the blocks do not fit the space"
         );
         Eigen::Matrix<
             T,
@@ -202,8 +202,8 @@ public:
             full;
         full.resize(m_size);
         full(m_restIndices) = rest;
-        middleRowsOf<valueDimensionAtCompileTime<PinnedSpace>>(full, m_rows.start, m_rows.size) =
-            pinned.template cast<T>();
+        middleRowsOf<valueDimensionAtCompileTime<SampledSpace>>(full, m_rows.start, m_rows.size) =
+            sampled.template cast<T>();
         return full;
     }
 
@@ -227,10 +227,10 @@ private:
         return result;
     }
 
-    PinnedSpace m_pinned;                           ///< the fixed block's space
+    SampledSpace m_sampled;                         ///< the sampled block's space
     RestSpace m_rest;                               ///< the rest's space
-    BlockRows m_rows;                               ///< the fixed block's rows in values
-    BlockRows m_differenceRows;                     ///< the fixed block's rows in differences
+    BlockRows m_rows;                               ///< the sampled block's rows in values
+    BlockRows m_differenceRows;                     ///< the sampled block's rows in differences
     Eigen::Index m_size;                            ///< the whole state's value dimension
     RestIndices m_restIndices;                      ///< the rest's rows in values
     RestDifferenceIndices m_restDifferenceIndices;  ///< the rest's rows in differences
@@ -718,19 +718,19 @@ private:
  * within the cell and considers it, or widens the measurement's noise.
  *
  * \a Points describes the points of a Rao-Blackwellized state: <tt>space()</tt>,
- * <tt>pinnedSpace()</tt>, <tt>restSpace()</tt>, <tt>pinnedRows()</tt>, <tt>restIndices()</tt>,
- * <tt>pinnedDifferenceRows()</tt>, <tt>restDifferenceIndices()</tt>, <tt>size()</tt>,
- * and <tt>center(i)</tt>, with the types \c SpaceType, \c PathType, \c PinnedSpace, and \c Scalar,
+ * <tt>sampledSpace()</tt>, <tt>restSpace()</tt>, <tt>sampledRows()</tt>, <tt>restIndices()</tt>,
+ * <tt>sampledDifferenceRows()</tt>, <tt>restDifferenceIndices()</tt>, <tt>size()</tt>,
+ * and <tt>center(i)</tt>, with the types \c SpaceType, \c PathType, \c SampledSpace, and \c Scalar,
  * and \c HasKernels, whether a point may have a kernel covariance, which the collapse reads. Points that may
  * also have <tt>addKernel(i, weight, block)</tt>, which adds \c weight times the kernel of point \c i, if it has
- * one, to at least the lower triangle of \c block, a covariance of the fixed block's differences.
+ * one, to at least the lower triangle of \c block, a covariance of the sampled block's differences.
  */
 template <typename Points, typename F>
 [[nodiscard]] auto
 withPoint(Points const & points, Eigen::Index i, F && f)
 {
-    using PinnedVector = typename Moments<typename Points::PinnedSpace, typename Points::Scalar>::VectorType;
-    PinnedVector const center = points.center(i);
+    using SampledVector = typename Moments<typename Points::SampledSpace, typename Points::Scalar>::VectorType;
+    SampledVector const center = points.center(i);
     return f(center);
 }
 
@@ -757,19 +757,19 @@ collapseGivenPoints(
         logWeights.size() == points.size() && conditionals.size() == points.size()
         && "give one weight and one Gaussian per point"
     );
-    BlockRows const rows = points.pinnedRows();
+    BlockRows const rows = points.sampledRows();
     auto const & rest = points.restIndices();
-    BlockRows const differenceRows = points.pinnedDifferenceRows();
+    BlockRows const differenceRows = points.sampledDifferenceRows();
     auto const & restDifferences = points.restDifferenceIndices();
     auto const logTotal = logTotalWeight<Scalar>(logWeights);
     EMRYS_FILTER_ASSERT(logTotal && "the weights must be finite and not all zero");
     // The whole state at point i: its center in the block's rows, its Gaussian's mean in the rest's.
-    constexpr int PinnedValues = valueDimensionAtCompileTime<typename Points::PinnedSpace>;
-    constexpr int PinnedDifferences = valueDimensionAtCompileTime<DifferenceSpace<typename Points::PinnedSpace>>;
+    constexpr int SampledValues = valueDimensionAtCompileTime<typename Points::SampledSpace>;
+    constexpr int SampledDifferences = valueDimensionAtCompileTime<DifferenceSpace<typename Points::SampledSpace>>;
     auto const meanAt = [&](Eigen::Index i) {
         auto mean = internal::uninitialized<typename MomentsType::VectorType>();
         mean.resize(valueDimension(points.space()));
-        middleRowsOf<PinnedValues>(mean, rows.start, rows.size) = points.center(i);
+        middleRowsOf<SampledValues>(mean, rows.start, rows.size) = points.center(i);
         mean(rest) = conditionals.mean(i);
         return mean;
     };
@@ -783,7 +783,7 @@ collapseGivenPoints(
         *logTotal
     );
     auto & cov = moments.covarianceLower();
-    auto pinned = blockOf<PinnedDifferences, PinnedDifferences>(
+    auto sampled = blockOf<SampledDifferences, SampledDifferences>(
         cov,
         differenceRows.start,
         differenceRows.start,
@@ -800,7 +800,7 @@ collapseGivenPoints(
         Scalar const weight = Eigen::numext::exp(logWeight - *logTotal);
         if constexpr (Points::HasKernels)
         {
-            points.addKernel(i, weight, pinned);
+            points.addKernel(i, weight, sampled);
         }
         if constexpr (!Store::Shared)
         {
@@ -871,20 +871,20 @@ summedModes(Store const & hybrids, Eigen::ArrayBase<WeightsDerived> const & logW
     return modes;
 }
 
-/** How the rest of a state depends on its fixed block under a joint %Gaussian: a factor of the
+/** How the rest of a state depends on its sampled block under a joint %Gaussian: a factor of the
  * block's covariance, for drawing the block; the gain \f$ G = P_{rp} P_{pp}^{+} \f$, by which a
  * draw's offset from the block's mean moves the rest's mean; and the rest's covariance given the
  * block, \f$ P_{rr} - G P_{pr} \f$.
  */
 template <typename Factor, typename Gain, typename Cov>
-struct PinnedConditioning
+struct SampledConditioning
 {
     Factor factor;  ///< \f$ F \f$ with \f$ F F^T = P_{pp} \f$, for drawing the block
     Gain gain;      ///< \f$ G = P_{rp} P_{pp}^{+} \f$
     Cov cov;        ///< \f$ P_{rr} - G P_{pr} \f$, the rest's covariance given the block
 };
 
-/** \returns the PinnedConditioning of the joint covariance \a cov over the whole state, split by
+/** \returns the SampledConditioning of the joint covariance \a cov over the whole state, split by
  * \a split. A singular block covariance, as a noiseless block has, is inverted where it is not
  * zero.
  *
@@ -895,40 +895,40 @@ struct PinnedConditioning
  */
 template <typename Split, typename CovDerived>
 [[nodiscard]] auto
-pinnedConditioning(Split const & split, Eigen::MatrixBase<CovDerived> const & cov)
+sampledConditioning(Split const & split, Eigen::MatrixBase<CovDerived> const & cov)
 {
     using Scalar = typename CovDerived::Scalar;
-    using PinnedMoments = Moments<typename Split::PinnedSpace, Scalar>;
+    using SampledMoments = Moments<typename Split::SampledSpace, Scalar>;
     using RestMoments = Moments<typename Split::RestSpace, Scalar>;
-    using PinnedMatrix = typename PinnedMoments::MatrixType;
+    using SampledMatrix = typename SampledMoments::MatrixType;
     using RestMatrix = typename RestMoments::MatrixType;
     // Typed by the blocks' bounds: evaluating an indexed view would give an unbounded matrix.
-    using PinnedRestMatrix = MatrixOf<
+    using SampledRestMatrix = MatrixOf<
         Scalar,
-        PinnedMoments::DifferenceDimensionAtCompileTime,
+        SampledMoments::DifferenceDimensionAtCompileTime,
         RestMoments::DifferenceDimensionAtCompileTime,
-        PinnedMoments::MaxDifferenceDimensionAtCompileTime,
+        SampledMoments::MaxDifferenceDimensionAtCompileTime,
         RestMoments::MaxDifferenceDimensionAtCompileTime>;
     using GainMatrix = MatrixOf<
         Scalar,
         RestMoments::DifferenceDimensionAtCompileTime,
-        PinnedMoments::DifferenceDimensionAtCompileTime,
+        SampledMoments::DifferenceDimensionAtCompileTime,
         RestMoments::MaxDifferenceDimensionAtCompileTime,
-        PinnedMoments::MaxDifferenceDimensionAtCompileTime>;
-    BlockRows const rows = split.pinnedDifferenceRows();
+        SampledMoments::MaxDifferenceDimensionAtCompileTime>;
+    BlockRows const rows = split.sampledDifferenceRows();
     auto const & rest = split.restDifferenceIndices();
-    constexpr int PinnedRows = PinnedMoments::DifferenceDimensionAtCompileTime;
-    PinnedMatrix const pinned = blockOf<PinnedRows, PinnedRows>(cov, rows.start, rows.start, rows.size, rows.size);
-    PinnedRestMatrix const pinnedRest = cov(Eigen::seqN(rows.start, rows.size), rest);
-    auto const ldlt = Eigen::LDLT<PinnedMatrix>{pinned};
-    auto gain = transposedSolve<GainMatrix>(ldlt, pinnedRest);
+    constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
+    SampledMatrix const sampled = blockOf<SampledRows, SampledRows>(cov, rows.start, rows.start, rows.size, rows.size);
+    SampledRestMatrix const sampledRest = cov(Eigen::seqN(rows.start, rows.size), rest);
+    auto const ldlt = Eigen::LDLT<SampledMatrix>{sampled};
+    auto gain = transposedSolve<GainMatrix>(ldlt, sampledRest);
     RestMatrix restCov = cov(rest, rest);
-    restCov -= multiply(gain, pinnedRest);
+    restCov -= multiply(gain, sampledRest);
     internal::symmetrize(restCov);
-    return PinnedConditioning{defaultRoot(pinned), std::move(gain), std::move(restCov)};
+    return SampledConditioning{defaultRoot(sampled), std::move(gain), std::move(restCov)};
 }
 
-/** The rest's covariance of a joint %Gaussian whose fixed block is known exactly, as a static
+/** The rest's covariance of a joint %Gaussian whose sampled block is known exactly, as a static
  * block's is after a propagation that does not write it: the rest's own block of the joint
  * covariance, with no conditioning to do.
  */
@@ -952,9 +952,9 @@ restMarginal(Split const & split, Eigen::MatrixBase<CovDerived> const & cov)
     return RestMarginal<RestMatrix>{std::move(restCov)};
 }
 
-/** Draws the fixed block from a joint %Gaussian with mean \a mean (a whole state) and the
+/** Draws the sampled block from a joint %Gaussian with mean \a mean (a whole state) and the
  * conditioning \a conditioning, with the standard normal draw \a z, and conditions the rest on
- * it: writes the block's draw to \a pinned and the rest's mean given it to \a restMean.
+ * it: writes the block's draw to \a sampled and the rest's mean given it to \a restMean.
  *
  * The rest's covariance is the one conditioning holds for every draw, so it is not reset to the
  * tangent space at each draw's mean (decisions.md [covariance-reset]): the reset is part of that shared
@@ -965,22 +965,22 @@ template <
     typename Conditioning,
     typename MeanDerived,
     typename ZDerived,
-    typename PinnedOut,
+    typename SampledOut,
     typename RestOut>
 void
-drawPinned(
+drawSampledBlock(
     Split const & split,
     Conditioning const & conditioning,
     Eigen::MatrixBase<MeanDerived> const & mean,
     Eigen::MatrixBase<ZDerived> const & z,
-    PinnedOut && pinned,
+    SampledOut && sampled,
     RestOut && restMean
 )
 {
-    BlockRows const rows = split.pinnedRows();
+    BlockRows const rows = split.sampledRows();
     auto const offset = multiply(conditioning.factor, z).eval();
-    constexpr int PinnedValues = valueDimensionAtCompileTime<typename Split::PinnedSpace>;
-    pinned = Emrys::plus(split.pinnedSpace(), middleRowsOf<PinnedValues>(mean, rows.start, rows.size), offset);
+    constexpr int SampledValues = valueDimensionAtCompileTime<typename Split::SampledSpace>;
+    sampled = Emrys::plus(split.sampledSpace(), middleRowsOf<SampledValues>(mean, rows.start, rows.size), offset);
     restMean = Emrys::plus(split.restSpace(), mean(split.restIndices()), multiply(conditioning.gain, offset));
 }
 

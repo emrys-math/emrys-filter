@@ -1300,82 +1300,82 @@ struct ConstraintAccess
     }
 };
 
-/** Whether every block the constraint \a C names lies in the block \a Pinned names. */
-template <typename Pinned, typename C>
-inline constexpr bool constraintInPinned = false;
+/** Whether every block the constraint \a C names lies in the block \a Sampled names. */
+template <typename Sampled, typename C>
+inline constexpr bool constraintInSampled = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename Pinned, typename Coefficients, typename Values, typename... Paths>
-inline constexpr bool constraintInPinned<Pinned, LinearEquality<Coefficients, Values, Paths...>> =
-    (pathLiesIn<Paths, Pinned> && ...);
+template <typename Sampled, typename Coefficients, typename Values, typename... Paths>
+inline constexpr bool constraintInSampled<Sampled, LinearEquality<Coefficients, Values, Paths...>> =
+    (pathLiesIn<Paths, Sampled> && ...);
 
-template <typename Pinned, typename Coefficients, typename Bounds, typename... Paths>
-inline constexpr bool constraintInPinned<Pinned, LinearInequality<Coefficients, Bounds, Paths...>> =
-    (pathLiesIn<Paths, Pinned> && ...);
+template <typename Sampled, typename Coefficients, typename Bounds, typename... Paths>
+inline constexpr bool constraintInSampled<Sampled, LinearInequality<Coefficients, Bounds, Paths...>> =
+    (pathLiesIn<Paths, Sampled> && ...);
 /// \endcond
 
-/** Whether every block the constraint \a C names lies outside the block \a Pinned names, neither in it nor
+/** Whether every block the constraint \a C names lies outside the block \a Sampled names, neither in it nor
  * holding it.
  */
-template <typename Pinned, typename C>
+template <typename Sampled, typename C>
 inline constexpr bool constraintInRest = false;
 
 /// \cond INTERNAL_SPECIALIZATIONS
-template <typename Pinned, typename Coefficients, typename Values, typename... Paths>
-inline constexpr bool constraintInRest<Pinned, LinearEquality<Coefficients, Values, Paths...>> =
-    ((!pathLiesIn<Paths, Pinned> && !pathLiesIn<Pinned, Paths>) && ...);
+template <typename Sampled, typename Coefficients, typename Values, typename... Paths>
+inline constexpr bool constraintInRest<Sampled, LinearEquality<Coefficients, Values, Paths...>> =
+    ((!pathLiesIn<Paths, Sampled> && !pathLiesIn<Sampled, Paths>) && ...);
 
-template <typename Pinned, typename Coefficients, typename Bounds, typename... Paths>
-inline constexpr bool constraintInRest<Pinned, LinearInequality<Coefficients, Bounds, Paths...>> =
-    ((!pathLiesIn<Paths, Pinned> && !pathLiesIn<Pinned, Paths>) && ...);
+template <typename Sampled, typename Coefficients, typename Bounds, typename... Paths>
+inline constexpr bool constraintInRest<Sampled, LinearInequality<Coefficients, Bounds, Paths...>> =
+    ((!pathLiesIn<Paths, Sampled> && !pathLiesIn<Sampled, Paths>) && ...);
 
 /// \endcond
 
-/** Checks that the constraint \a C names blocks of a Rao-Blackwellized state's block \a Pinned alone or of its rest
+/** Checks that the constraint \a C names blocks of a Rao-Blackwellized state's block \a Sampled alone or of its rest
  * alone.
  */
-template <typename Pinned, typename C>
+template <typename Sampled, typename C>
 consteval void
 checkConstraintSplit()
 {
     static_assert(
-        constraintInPinned<Pinned, C> || constraintInRest<Pinned, C>,
-        "a constraint on a Rao-Blackwellized state names blocks of its sampled or gridded block alone, or of the "
+        constraintInSampled<Sampled, C> || constraintInRest<Sampled, C>,
+        "a constraint on a Rao-Blackwellized state names blocks of its sampled block alone, or of the "
         "rest alone, not of both (decisions.md [state-constraints])"
     );
 }
 
-/** \returns \a blocks, resolved in a whole state, as rows of its block at \a pinnedValues and \a pinnedDifferences
+/** \returns \a blocks, resolved in a whole state, as rows of its block at \a sampledValues and \a sampledDifferences
  * alone, which holds them
  */
 template <std::size_t Count>
 [[nodiscard]] ConstraintBlocks<Count>
-blocksInPinned(ConstraintBlocks<Count> blocks, BlockRows pinnedValues, BlockRows pinnedDifferences)
+blocksInSampled(ConstraintBlocks<Count> blocks, BlockRows sampledValues, BlockRows sampledDifferences)
 {
     for (std::size_t b = 0; b < Count; ++b)
     {
-        blocks.values[b].start -= pinnedValues.start;
-        blocks.differences[b].start -= pinnedDifferences.start;
+        blocks.values[b].start -= sampledValues.start;
+        blocks.differences[b].start -= sampledDifferences.start;
     }
     return blocks;
 }
 
-/** \returns \a blocks, resolved in a whole state, as rows of the rest of it without its block at \a pinnedValues
- * and \a pinnedDifferences, which holds none of them; the rest keeps the order of the state's other blocks
+/** \returns \a blocks, resolved in a whole state, as rows of the rest of it without its block at \a sampledValues
+ * and \a sampledDifferences, which holds none of them; the rest keeps the order of the state's other blocks
  */
 template <std::size_t Count>
 [[nodiscard]] ConstraintBlocks<Count>
-blocksInRest(ConstraintBlocks<Count> blocks, BlockRows pinnedValues, BlockRows pinnedDifferences)
+blocksInRest(ConstraintBlocks<Count> blocks, BlockRows sampledValues, BlockRows sampledDifferences)
 {
     for (std::size_t b = 0; b < Count; ++b)
     {
-        if (blocks.values[b].start > pinnedValues.start)
+        if (blocks.values[b].start > sampledValues.start)
         {
-            blocks.values[b].start -= pinnedValues.size;
+            blocks.values[b].start -= sampledValues.size;
         }
-        if (blocks.differences[b].start > pinnedDifferences.start)
+        if (blocks.differences[b].start > sampledDifferences.start)
         {
-            blocks.differences[b].start -= pinnedDifferences.size;
+            blocks.differences[b].start -= sampledDifferences.size;
         }
     }
     return blocks;
@@ -1606,9 +1606,9 @@ constrain(
     using State = ParticleGaussianParams<S, Path, Covariance, SharedKernel, Scalar, Allocator, Component>;
     internal::checkConstraintSplit<Path, Constraint>();
     auto const blocks = internal::resolveConstraint(constraint, state.space());
-    if constexpr (internal::constraintInPinned<Path, Constraint>)
+    if constexpr (internal::constraintInSampled<Path, Constraint>)
     {
-        auto const local = internal::blocksInPinned(blocks, state.pinnedRows(), state.pinnedDifferenceRows());
+        auto const local = internal::blocksInSampled(blocks, state.sampledRows(), state.sampledDifferenceRows());
         auto & particles = internal::ConstraintAccess::particles(state);
         if constexpr (internal::isLinearEquality<Constraint>)
         {
@@ -1621,7 +1621,7 @@ constrain(
     }
     else
     {
-        auto const local = internal::blocksInRest(blocks, state.pinnedRows(), state.pinnedDifferenceRows());
+        auto const local = internal::blocksInRest(blocks, state.sampledRows(), state.sampledDifferenceRows());
         auto & particles = internal::ConstraintAccess::particles(state);
         auto & conditionals = internal::ConstraintAccess::conditionals(state);
         return internal::constrainRest<std::is_same_v<Covariance, SharedCovariance>, typename State::RestSpace>(
@@ -1643,8 +1643,8 @@ constrain(
 
 /** \ingroup Models
  * Applies \a constraint to \a state, the state of an RbPointMassFilter (decisions.md [state-constraints]). A constraint
- * names blocks of the gridded block alone, or of the rest alone:
- * - on the gridded block, an inequality zeroes the weight of each cell whose center lies outside its bounds, and an
+ * names blocks of the sampled block alone, or of the rest alone:
+ * - on the sampled block, an inequality zeroes the weight of each cell whose center lies outside its bounds, and an
  *   equality projects the centers of the live cells onto the constraint surface, in the metric of their weighted
  *   covariance, as constrain() of a ParticleSet projects particles. A regular grid's centers are fixed by its first
  *   center, its spacing, and its counts, so it takes no equality there, which is refused at compile time; a grid of
@@ -1666,11 +1666,11 @@ constrain(GridGaussianParams<Grid, Covariance, Component> & state, Constraint co
     Scalar const none = -Eigen::NumTraits<Scalar>::infinity();
     internal::checkConstraintSplit<Path, Constraint>();
     auto const blocks = internal::resolveConstraint(constraint, state.grid().space());
-    BlockRows const pinnedValues = state.grid().pinnedRows();
-    BlockRows const pinnedDifferences = state.grid().pinnedDifferenceRows();
-    if constexpr (internal::constraintInPinned<Path, Constraint>)
+    BlockRows const sampledValues = state.grid().sampledRows();
+    BlockRows const sampledDifferences = state.grid().sampledDifferenceRows();
+    if constexpr (internal::constraintInSampled<Path, Constraint>)
     {
-        auto const local = internal::blocksInPinned(blocks, pinnedValues, pinnedDifferences);
+        auto const local = internal::blocksInSampled(blocks, sampledValues, sampledDifferences);
         if constexpr (internal::isLinearEquality<Constraint>)
         {
             static_assert(
@@ -1679,8 +1679,8 @@ constrain(GridGaussianParams<Grid, Covariance, Component> & state, Constraint co
                 "cannot move them; lay the grid with pointGrid() to constrain its centers (decisions.md "
                 "[state-constraints])"
             );
-            using PinnedSpace = typename State::PinnedSpace;
-            auto centers = ParticleSet<PinnedSpace, SharedKernel, Scalar>{state.grid().pinnedSpace()};
+            using SampledSpace = typename State::SampledSpace;
+            auto centers = ParticleSet<SampledSpace, SharedKernel, Scalar>{state.grid().sampledSpace()};
             for (Eigen::Index i = 0; i < state.size(); ++i)
             {
                 centers.add(state.logWeight(i), state.center(i));
@@ -1731,7 +1731,7 @@ constrain(GridGaussianParams<Grid, Covariance, Component> & state, Constraint co
     }
     else
     {
-        auto const local = internal::blocksInRest(blocks, pinnedValues, pinnedDifferences);
+        auto const local = internal::blocksInRest(blocks, sampledValues, sampledDifferences);
         auto & conditionals = internal::ConstraintAccess::conditionals(state);
         auto const constrained =
             internal::constrainRest<std::is_same_v<Covariance, SharedCovariance>, typename State::RestSpace>(

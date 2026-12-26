@@ -1,5 +1,5 @@
 // An update given a block that is uncertain, of a batched measurement model, in Models/Measurement.h
-// (internal::PinnedMeasurement::evaluateBatch()): the sigma points spread the given block with the rest, so the
+// (internal::BlockGivenMeasurement::evaluateBatch()): the sigma points spread the given block with the rest, so the
 // batched function is called once over points that each have a column of the given block of their own, and the
 // update is the per-point model's.
 

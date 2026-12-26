@@ -1041,7 +1041,7 @@ updateSlot(
 {
     using Update = typename Slots::value_type;
     EMRYS_FILTER_ASSERT(i <= slots.size() && "the slots before this one must exist");
-    auto measured = updateBranchesWith<Statistics>(prior, given.pinned, given.value);
+    auto measured = updateBranchesWith<Statistics>(prior, given.overRest, given.value);
     if (!measured)
     {
         return std::unexpected{measured.error()};

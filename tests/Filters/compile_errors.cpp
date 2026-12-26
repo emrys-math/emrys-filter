@@ -263,7 +263,7 @@ pointMassPropagateInput()
 }
 #endif
 
-// A model that writes the whole state moves the gridded block, which takes a regular grid, a covariance per cell, and,
+// A model that writes the whole state moves the sampled block, which takes a regular grid, a covariance per cell, and,
 // with no Gaussian part, sure inputs alone [rb-point-mass].
 
 #if defined(RB_POINT_MASS_MOVES_SHARED)  // static_assert: RbPointMassFilter.h: merges the Gaussians that reach each
@@ -821,7 +821,7 @@ reusedUpdateOtherInnovation()
 }
 #endif
 
-// The Rao-Blackwellized update, given the pinned block.
+// The Rao-Blackwellized update, given the sampled block.
 
 #if defined(RB_SHARED_MIXTURE_NOISE)  // static_assert: RbUpdate.h: a shared covariance needs additive Gaussian noise
 [[maybe_unused]] void
@@ -995,7 +995,7 @@ rbPerPointIterated()
 #endif
 
 // A measurement known only by its likelihood, which a Kalman update can't take, nor a policy, and
-// which a Rao-Blackwellized filter takes only over its sampled or gridded block.
+// which a Rao-Blackwellized filter takes only over its sampled block.
 
 #if defined(KALMAN_TAKES_NO_LIKELIHOOD)  // static_assert: Measurement.h: a Kalman update needs the model's function
 [[maybe_unused]] void

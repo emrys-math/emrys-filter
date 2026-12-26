@@ -189,7 +189,7 @@ updateGivenShared(
 {
     using Scalar = typename Store::Scalar;
     static_assert(Store::Shared);
-    auto const f = PinnedMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
+    auto const f = BlockGivenMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
         points.space(),
         measurement
     };
@@ -216,8 +216,8 @@ updateGivenShared(
     );
     auto const prior = conditionals.conditional(reference);
     // The reference point's value, its cell's center, given as known (decisions.md [rb-point-mass]).
-    auto const predicted = withPoint(points, reference, [&](auto const & pinned) {
-        return holdingInputs(transformMeasurementOver(resolved, resolved.method(), f, withCross(prior), pinned));
+    auto const predicted = withPoint(points, reference, [&](auto const & sampled) {
+        return holdingInputs(transformMeasurementOver(resolved, resolved.method(), f, withCross(prior), sampled));
     });
     auto const & y = predicted.output();
     auto const & cross = predicted.crossCovariance();
@@ -441,7 +441,7 @@ updateGivenEach(
     result.reject(points.size(), 0);
     // The measurement over the rest and a point, resolved once for every point.
     using Scalar = typename ConditionalType::Scalar;
-    auto const f = PinnedMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
+    auto const f = BlockGivenMeasurement<Scalar, typename Points::SpaceType, typename Points::PathType, M>{
         points.space(),
         measurement
     };
@@ -452,16 +452,16 @@ updateGivenEach(
         {
             auto const & resolved = f.resolved();
             // The measurement space sized once, by the first point's transform.
-            auto const outputSpace = withPoint(points, 0, [&](auto const & pinned) {
-                return pinnedOutputSpace(conditionals.conditional(0), f, pinned);
+            auto const outputSpace = withPoint(points, 0, [&](auto const & sampled) {
+                return givenOutputSpace(conditionals.conditional(0), f, sampled);
             });
             return evaluatePointsForEach<Scalar>(
                 executionPolicy,
                 resolved.method(),
                 points.size(),
                 [&](Eigen::Index i, auto const & use) {
-                    withPoint(points, i, [&, i](auto const & pinned) {
-                        pinnedProblemFor(conditionals.conditional(i), f, pinned, outputSpace, use);
+                    withPoint(points, i, [&, i](auto const & sampled) {
+                        givenProblemFor(conditionals.conditional(i), f, sampled, outputSpace, use);
                     });
                 },
                 scratch,
@@ -474,8 +474,8 @@ updateGivenEach(
         else if constexpr (staged)
         {
             auto const wholeStateAt = [&](Eigen::Index i) {
-                return withPoint(points, i, [&, i](auto const & pinned) {
-                    return f.wholeState(conditionals.conditional(i).mean(), pinned);
+                return withPoint(points, i, [&, i](auto const & sampled) {
+                    return f.wholeState(conditionals.conditional(i).mean(), sampled);
                 });
             };
             return evaluateEachForUpdate<Scalar>(
@@ -495,14 +495,14 @@ updateGivenEach(
     }();
     forEachIndex(std::forward<P>(executionPolicy), points.size(), [&](Eigen::Index i) {
         // MSVC loses i in a nested generic lambda that captures it implicitly, so it's named.
-        auto updated = withPoint(points, i, [&, i](auto const & pinned) {
+        auto updated = withPoint(points, i, [&, i](auto const & sampled) {
             if constexpr (staged || stagedPoints)
             {
-                return updateBranchesWith<true>(conditionals.conditional(i), f, pinned, evaluations.given(i));
+                return updateBranchesWith<true>(conditionals.conditional(i), f, sampled, evaluations.given(i));
             }
             else
             {
-                return updateBranchesWith<true>(conditionals.conditional(i), f, pinned);
+                return updateBranchesWith<true>(conditionals.conditional(i), f, sampled);
             }
         });
         if (!updated)
@@ -540,22 +540,22 @@ updateGivenEach(
     return result.firstError();
 }
 
-/** A compile-time error unless the block named by the path \a Read lies in the pinned block named
- * by \a Pinned; the instantiation names both.
+/** A compile-time error unless the block named by the path \a Read lies in the sampled block named
+ * by \a Sampled; the instantiation names both.
  */
-template <typename Pinned, typename Read>
+template <typename Sampled, typename Read>
 consteval void
-assertReadsPinned()
+assertReadsSampled()
 {
     static_assert(
-        pathLiesIn<Read, Pinned>,
-        "logLikelihood() may read only the gridded or sampled block: with the rest conditioned on it, "
+        pathLiesIn<Read, Sampled>,
+        "logLikelihood() may read only the sampled block: with the rest conditioned on it, "
         "the rest would no longer be Gaussian"
     );
 }
 
 /** Weights every point by the model's own logLikelihood(g) at the point's center, every block it
- * reads lying in the pinned block, and leaves every point's %Gaussian as it was: a likelihood that
+ * reads lying in the sampled block, and leaves every point's %Gaussian as it was: a likelihood that
  * reads none of the rest tells it nothing.
  *
  * Writes each point's log-likelihood to \a result, with NIS NaN and an innovation of size 0, and
@@ -580,7 +580,7 @@ updateGivenLikelihood(
 )
 {
     using Scalar = typename Store::Scalar;
-    using Pinned = typename Points::PathType;
+    using Sampled = typename Points::PathType;
     auto const resolved = resolveMeasurement<Scalar>(measurement, points.space());
     using R = std::remove_cvref_t<decltype(resolved)>;
     static_assert(R::HasLogLikelihood, "a measurement weighted by its likelihood alone has logLikelihood(g)");
@@ -590,13 +590,13 @@ updateGivenLikelihood(
         "(decisions.md [consider-states])"
     );
     [&]<typename... Paths>(TagPaths<Paths...> *) {
-        (assertReadsPinned<Pinned, Paths>(), ...);
+        (assertReadsSampled<Sampled, Paths>(), ...);
     }(static_cast<typename R::StatePaths *>(nullptr));
     EMRYS_FILTER_ASSERT(
         conditionals.size() == points.size() && conditionals.size() > 0
         && "give one Gaussian per point, and at least one point"
     );
-    Eigen::Index const start = points.pinnedRows().start;
+    Eigen::Index const start = points.sampledRows().start;
     result.reject(points.size(), 0);
     if constexpr (R::BatchedLikelihood)
     {
@@ -621,7 +621,7 @@ updateGivenLikelihood(
 }
 
 /** Updates each point's hybrid in the per-point store \a hybrids where it is, by
- * \a updateOne(hybrid, pinned, oneResult), with the point's value as \a pinned (see
+ * \a updateOne(hybrid, sampled, oneResult), with the point's value as \a sampled (see
  * withPoint()) and \a oneResult, an HybridFilterUpdate, reused from point to point, and records in
  * \a likelihoods each point's log-likelihood, the IMM's evidence, and the NIS of its most probable
  * mode after the update, of that mode's most probable branch. A point no mode accepts keeps its
@@ -645,8 +645,8 @@ updateHybridsGiven(
     for (Eigen::Index i = 0; i < points.size(); ++i)
     {
         auto & hybrid = hybrids.conditional(i);
-        auto const updated = withPoint(points, i, [&](auto const & pinned) {
-            return updateOne(hybrid, pinned, oneResult);
+        auto const updated = withPoint(points, i, [&](auto const & sampled) {
+            return updateOne(hybrid, sampled, oneResult);
         });
         if (!updated)
         {
@@ -685,7 +685,7 @@ inline constexpr bool isSwitchingPointModel = requires { typename Model::ModeSpa
 template <typename Model>
 using PointCovarianceFor = std::conditional_t<isSwitchingPointModel<Model>, PerPointCovariance, SharedCovariance>;
 
-/** The whole state's step \a Step given a particle's value or a cell's center \a Pinned, as a function of the rest of
+/** The whole state's step \a Step given a particle's value or a cell's center \a Sampled, as a function of the rest of
  * the state, \a Split assembling the two (see ConditionalSplit): what a transform over a particle's
  * %Gaussian calls, at one rest or, where the step evaluates batches, at a batch of rests in one call
  * (decisions.md [batched-functions]). Where the model's function gives its Jacobian, the call returns
@@ -693,19 +693,19 @@ using PointCovarianceFor = std::conditional_t<isSwitchingPointModel<Model>, PerP
  * of differentiating (decisions.md [returned-jacobians]); a sigma point's call gives the value alone
  * (values()). Valid while its parts are.
  */
-template <typename Step, typename Split, typename Pinned>
-class PinnedStep
+template <typename Step, typename Split, typename Sampled>
+class PointGivenStep
 {
 public:
 
     /// whether the transforms evaluate a batch of points in one call, evaluateBatch()
     static constexpr bool EvaluatesBatches = requires { requires Step::EvaluatesBatches; };
 
-    /** The step \a step given the particle \a pinned, assembled by \a split; all three outlive this. */
-    PinnedStep(Step const & step, Split const & split, Pinned const & pinned)
+    /** The step \a step given the particle \a sampled, assembled by \a split; all three outlive this. */
+    PointGivenStep(Step const & step, Split const & split, Sampled const & sampled)
         : m_step{step}
         , m_split{split}
-        , m_pinned{pinned}
+        , m_sampled{sampled}
     {}
 
     /** \returns the most points the step's batched function is given in one call (decisions.md [batched-functions]) */
@@ -726,7 +726,8 @@ public:
     {
         if constexpr (StepsResolved)
         {
-            auto returned = m_step.resolved().propagate(m_split.assemble(rest, m_pinned), m_step.timeStep(), inputs...);
+            auto returned =
+                m_step.resolved().propagate(m_split.assemble(rest, m_sampled), m_step.timeStep(), inputs...);
             if constexpr (isWithJacobian<decltype(returned)>)
             {
                 return splitReturned<sizeof...(Inputs)>(std::move(returned.value), returned.jacobian);
@@ -738,7 +739,7 @@ public:
         }
         else
         {
-            return m_step(m_split.assemble(rest, m_pinned), inputs...);
+            return m_step(m_split.assemble(rest, m_sampled), inputs...);
         }
     }
 
@@ -764,14 +765,14 @@ public:
     /** The step whose call gives the whole state's next value alone. */
     struct Values
     {
-        PinnedStep const & pinned;  ///< the step
+        PointGivenStep const & sampled;  ///< the step
 
         /** \returns the next value of the whole state assembled from \a rest and the particle */
         template <typename Rest, typename... Inputs>
         [[nodiscard]] auto
         operator()(Rest const & rest, Inputs const &... inputs) const
         {
-            return valueOf(pinned.m_step(pinned.m_split.assemble(rest, pinned.m_pinned), inputs...));
+            return valueOf(sampled.m_step(sampled.m_split.assemble(rest, sampled.m_sampled), inputs...));
         }
     };
 
@@ -799,7 +800,7 @@ public:
         requires WritesHessians
     {
         auto written =
-            m_step.resolved().propagateHessians(m_split.assemble(rest, m_pinned), m_step.timeStep(), inputs...);
+            m_step.resolved().propagateHessians(m_split.assemble(rest, m_sampled), m_step.timeStep(), inputs...);
         using Written = std::remove_cvref_t<decltype(written.jacobian)>;
         constexpr int MaxCols = Written::MaxColsAtCompileTime;
         auto const & restColumns = m_split.restDifferenceIndices();
@@ -818,14 +819,14 @@ public:
     /** The step that asks the model's function for its Hessians, hessiansAt(). */
     struct HessiansPart
     {
-        PinnedStep const & pinned;  ///< the step
+        PointGivenStep const & sampled;  ///< the step
 
         /** \returns hessiansAt() of \a rest and \a inputs */
         template <typename Rest, typename... Inputs>
         [[nodiscard]] auto
         operator()(Rest const & rest, Inputs const &... inputs) const
         {
-            return pinned.hessiansAt(rest, inputs...);
+            return sampled.hessiansAt(rest, inputs...);
         }
     };
 
@@ -852,7 +853,7 @@ public:
         states.resize(y.rows(), rests.cols());
         for (Eigen::Index j = 0; j < rests.cols(); ++j)
         {
-            states.col(j) = m_split.assemble(rests.col(j), m_pinned);
+            states.col(j) = m_split.assemble(rests.col(j), m_sampled);
         }
         m_step.evaluateBatch(y, states, inputs...);
     }
@@ -888,9 +889,9 @@ private:
         }(std::make_index_sequence<InputCount>{});
     }
 
-    Step const & m_step;      ///< the whole state's step
-    Split const & m_split;    ///< assembles a whole state
-    Pinned const & m_pinned;  ///< the particle's value
+    Step const & m_step;        ///< the whole state's step
+    Split const & m_split;      ///< assembles a whole state
+    Sampled const & m_sampled;  ///< the particle's value
 };
 
 /** \returns the step of the resolved process model \a resolved over \a step as a function of a whole state and

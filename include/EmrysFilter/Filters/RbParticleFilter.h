@@ -68,18 +68,18 @@ struct ParticleComponentOf<Rest, Scalar, Allocator, Model, true>
  */
 template <typename Split, typename CovDerived, typename OffsetDerived>
 [[nodiscard]] std::expected<typename CovDerived::Scalar, NumericError>
-pinnedLogDensity(
+sampledLogDensity(
     Split const & split,
     Eigen::MatrixBase<CovDerived> const & cov,
     Eigen::MatrixBase<OffsetDerived> const & offset
 )
 {
     using Scalar = typename CovDerived::Scalar;
-    using PinnedMatrix = typename Moments<typename Split::PinnedSpace, Scalar>::MatrixType;
-    constexpr int PinnedRows = Moments<typename Split::PinnedSpace, Scalar>::DifferenceDimensionAtCompileTime;
-    BlockRows const rows = split.pinnedDifferenceRows();
-    PinnedMatrix const pinned = blockOf<PinnedRows, PinnedRows>(cov, rows.start, rows.start, rows.size, rows.size);
-    auto const cholesky = CholeskyFactorization<PinnedMatrix>{pinned};
+    using SampledMatrix = typename Moments<typename Split::SampledSpace, Scalar>::MatrixType;
+    constexpr int SampledRows = Moments<typename Split::SampledSpace, Scalar>::DifferenceDimensionAtCompileTime;
+    BlockRows const rows = split.sampledDifferenceRows();
+    SampledMatrix const sampled = blockOf<SampledRows, SampledRows>(cov, rows.start, rows.start, rows.size, rows.size);
+    auto const cholesky = CholeskyFactorization<SampledMatrix>{sampled};
     if (!cholesky.isPositiveDefinite())
     {
         return std::unexpected{NumericError::NotPositiveDefinite};
@@ -776,12 +776,12 @@ public:
             return updateParticles(
                 std::forward<P>(executionPolicy),
                 m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount()),
-                [&](auto & hybrid, auto const & pinned, auto & one) {
-                    using Value = std::remove_cvref_t<decltype(pinned)>;
+                [&](auto & hybrid, auto const & sampled, auto & one) {
+                    using Value = std::remove_cvref_t<decltype(sampled)>;
                     return m_steps.update(
                         hybrid,
                         measurement,
-                        GivenBlock<Space_, Path_, Value>{m_state.space(), pinned},
+                        GivenBlock<Space_, Path_, Value>{m_state.space(), sampled},
                         reducing,
                         one
                     );
@@ -791,12 +791,12 @@ public:
         }
         else if constexpr (Switching)
         {
-            auto const f = internal::PinnedMeasurement<Scalar_, Space_, Path_, M>{m_state.space(), measurement};
+            auto const f = internal::BlockGivenMeasurement<Scalar_, Space_, Path_, M>{m_state.space(), measurement};
             return updateParticles(
                 std::forward<P>(executionPolicy),
                 m_steps.template emptyGivenUpdate<M, Space_, Path_>(get_allocator(), modeCount()),
-                [&](auto & hybrid, auto const & pinned, auto & one) {
-                    return m_steps.updateGiven(hybrid, f, pinned, reducing, one);
+                [&](auto & hybrid, auto const & sampled, auto & one) {
+                    return m_steps.updateGiven(hybrid, f, sampled, reducing, one);
                 },
                 result
             );
@@ -1382,26 +1382,26 @@ private:
         );
     }
 
-    /** \returns the whole state propagated given a particle at \a pinned with \a conditional over the
+    /** \returns the whole state propagated given a particle at \a sampled with \a conditional over the
      * rest, through \a propagate (the whole state's step) by \a method with \a inputs, with the
      * process noise \a noise added
      */
-    template <typename M, typename NoiseDerived, typename Propagate, typename PinnedVector, typename... Inputs>
+    template <typename M, typename NoiseDerived, typename Propagate, typename SampledVector, typename... Inputs>
     [[nodiscard]] GaussianParams<Space_, Scalar_>
     propagateWhole(
         M const & method,
         NoiseDerived const & noise,
         Propagate const & propagate,
-        PinnedVector const & pinned,
+        SampledVector const & sampled,
         GaussianParams<RestSpace, Scalar_> const & conditional,
         Inputs const &... inputs
     ) const
     {
         auto const & split = m_state.m_split;
-        auto const f = internal::PinnedStep<Propagate, std::remove_cvref_t<decltype(split)>, PinnedVector>{
+        auto const f = internal::PointGivenStep<Propagate, std::remove_cvref_t<decltype(split)>, SampledVector>{
             propagate,
             split,
-            pinned
+            sampled
         };
         auto propagated = internal::transformBy(method, f, m_state.space(), conditional, inputs...);
         propagated.setCovariance(internal::plusCovariance(propagated.covarianceLower(), noise));
@@ -1443,26 +1443,26 @@ private:
         [[maybe_unused]] M const * measurement = nullptr
     )
     {
-        using PinnedSpace = typename StateType::PinnedSpace;
-        using PinnedSamples = SampleSet<PinnedSpace, Scalar_>;
-        using PinnedNormals = SampleSet<DifferenceSpace<PinnedSpace>, Scalar_>;
-        using PinnedVector = typename Moments<PinnedSpace, Scalar_>::VectorType;
+        using SampledSpace = typename StateType::SampledSpace;
+        using BlockSamples = SampleSet<SampledSpace, Scalar_>;
+        using BlockNormals = SampleSet<DifferenceSpace<SampledSpace>, Scalar_>;
+        using SampledVector = typename Moments<SampledSpace, Scalar_>::VectorType;
         using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
         using ComponentType = typename ConditionalType::ComponentType;
         using ModesType = typename ConditionalType::ModesType;
         using Whole = GaussianParams<Space_, Scalar_>;
-        constexpr int PinnedValues = valueDimensionAtCompileTime<PinnedSpace>;
+        constexpr int SampledValues = valueDimensionAtCompileTime<SampledSpace>;
         constexpr Scalar_ none = -Eigen::NumTraits<Scalar_>::infinity();
         m_recorded = false;
         auto const & split = m_state.m_split;
-        BlockRows const rows = split.pinnedRows();
+        BlockRows const rows = split.sampledRows();
         Eigen::Index const count = m_state.size();
-        Eigen::Index const normalSize = split.pinnedDifferenceRows().size;
+        Eigen::Index const normalSize = split.sampledDifferenceRows().size;
         m_normals.resize(std::size_t(normalSize * count));
-        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), normalSize, count};
+        auto z = Eigen::Map<BlockNormals>{m_normals.data(), normalSize, count};
         internal::fillStandardNormal(z, rng);
         m_moved.resize(std::size_t(rows.size * count));
-        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), rows.size, count};
+        auto moved = Eigen::Map<BlockSamples>{m_moved.data(), rows.size, count};
         if (m_posterior.size() != count)
         {
             m_posterior = m_state.m_conditionals;
@@ -1486,7 +1486,7 @@ private:
         {
             auto const & prior = m_state.m_conditionals.conditional(i);
             auto & posterior = m_posterior.conditional(i);
-            PinnedVector const pinned = m_state.particle(i);
+            SampledVector const sampled = m_state.particle(i);
             ModesType propagatedModes = mixes ? Emrys::propagate(prior.modes(), chain) : prior.modes();
             auto const logTotal = propagatedModes.logTotalWeight();
             if (!logTotal)
@@ -1514,7 +1514,7 @@ private:
                             mode,
                             modeMethod,
                             [&](auto const & method, auto const & noise, auto const & propagate, auto const &... in) {
-                                return propagateWhole(method, noise, propagate, pinned, start, in...);
+                                return propagateWhole(method, noise, propagate, sampled, start, in...);
                             }
                         ));
                     });
@@ -1542,8 +1542,9 @@ private:
                     );
                     return propagateFrom(mixed);
                 }();
-                auto conditioning = internal::pinnedConditioning(split, propagated.covarianceLower());
-                auto const pinnedMean = internal::middleRowsOf<PinnedValues>(propagated.mean(), rows.start, rows.size);
+                auto conditioning = internal::sampledConditioning(split, propagated.covarianceLower());
+                auto const sampledMean =
+                    internal::middleRowsOf<SampledValues>(propagated.mean(), rows.start, rows.size);
                 auto mean = internal::uninitialized<RestVector>();
                 if constexpr (Guided)
                 {
@@ -1562,14 +1563,14 @@ private:
                         );
                         auto const & proposal = updated->branches.front().posterior;
                         auto const proposalMean =
-                            internal::middleRowsOf<PinnedValues>(proposal.mean(), rows.start, rows.size);
+                            internal::middleRowsOf<SampledValues>(proposal.mean(), rows.start, rows.size);
                         if (pass == 0)
                         {
-                            using PinnedMoments = Moments<PinnedSpace, Scalar_>;
-                            constexpr int PinnedRows = PinnedMoments::DifferenceDimensionAtCompileTime;
-                            BlockRows const differenceRows = split.pinnedDifferenceRows();
-                            typename PinnedMoments::MatrixType const proposalCov =
-                                internal::blockOf<PinnedRows, PinnedRows>(
+                            using SampledMoments = Moments<SampledSpace, Scalar_>;
+                            constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
+                            BlockRows const differenceRows = split.sampledDifferenceRows();
+                            typename SampledMoments::MatrixType const proposalCov =
+                                internal::blockOf<SampledRows, SampledRows>(
                                     proposal.covarianceLower(),
                                     differenceRows.start,
                                     differenceRows.start,
@@ -1577,14 +1578,14 @@ private:
                                     differenceRows.size
                                 );
                             moved.col(i) = Emrys::plus(
-                                split.pinnedSpace(),
+                                split.sampledSpace(),
                                 proposalMean,
                                 internal::multiply(internal::defaultRoot(proposalCov), z.col(i)).eval()
                             );
                         }
-                        auto const fromProposal = Emrys::minus(split.pinnedSpace(), moved.col(i), proposalMean).eval();
+                        auto const fromProposal = Emrys::minus(split.sampledSpace(), moved.col(i), proposalMean).eval();
                         auto const logProposal =
-                            internal::pinnedLogDensity(split, proposal.covarianceLower(), fromProposal);
+                            internal::sampledLogDensity(split, proposal.covarianceLower(), fromProposal);
                         if (!logProposal)
                         {
                             return std::unexpected{logProposal.error()};
@@ -1594,9 +1595,9 @@ private:
                 }
                 else if (pass == 0)
                 {
-                    internal::drawPinned(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
+                    internal::drawSampledBlock(split, conditioning, propagated.mean(), z.col(i), moved.col(i), mean);
                 }
-                auto const offset = Emrys::minus(split.pinnedSpace(), moved.col(i), pinnedMean).eval();
+                auto const offset = Emrys::minus(split.sampledSpace(), moved.col(i), sampledMean).eval();
                 if (Guided || pass != 0)
                 {
                     mean = Emrys::plus(
@@ -1607,7 +1608,7 @@ private:
                 }
                 if (reachable)
                 {
-                    auto const logDensity = internal::pinnedLogDensity(split, propagated.covarianceLower(), offset);
+                    auto const logDensity = internal::sampledLogDensity(split, propagated.covarianceLower(), offset);
                     if (!logDensity)
                     {
                         return std::unexpected{logDensity.error()};
@@ -1653,7 +1654,7 @@ private:
         return {};
     }
 
-    /** Updates each particle's hybrid where it is by \a updateOne(hybrid, pinned, oneResult), with
+    /** Updates each particle's hybrid where it is by \a updateOne(hybrid, sampled, oneResult), with
      * \a oneResult reused from particle to particle, then reweights the particles by their
      * evidence as finish() does: the body of every hybrid update but one by a likelihood alone (see
      * internal::updateHybridsGiven()).
@@ -1692,8 +1693,8 @@ private:
     {
         Eigen::Index const count = m_state.particles().capacity().value_or(m_state.size());
         m_posterior.reserve(count);
-        m_normals.reserve(std::size_t(m_state.pinnedDifferenceRows().size * count));
-        m_moved.reserve(std::size_t(m_state.pinnedRows().size * count));
+        m_normals.reserve(std::size_t(m_state.sampledDifferenceRows().size * count));
+        m_moved.reserve(std::size_t(m_state.sampledRows().size * count));
     }
 
     /** Whether moveParticles() steps the particles' whole states, each with a covariance of its own, by
@@ -1748,26 +1749,26 @@ private:
     void
     moveParticles(P && policy, G & rng, Derived const & noise, Propagate const & propagate, Inputs const &... inputs)
     {
-        using PinnedSamples = SampleSet<typename StateType::PinnedSpace, Scalar_>;
-        using PinnedNormals = SampleSet<DifferenceSpace<typename StateType::PinnedSpace>, Scalar_>;
+        using BlockSamples = SampleSet<typename StateType::SampledSpace, Scalar_>;
+        using BlockNormals = SampleSet<DifferenceSpace<typename StateType::SampledSpace>, Scalar_>;
         m_recorded = false;
         auto const & space = m_state.space();
         auto const & split = m_state.m_split;
         Eigen::Index const count = m_state.size();
-        Eigen::Index const pinnedSize = split.pinnedRows().size;
-        Eigen::Index const normalSize = split.pinnedDifferenceRows().size;
+        Eigen::Index const sampledSize = split.sampledRows().size;
+        Eigen::Index const normalSize = split.sampledDifferenceRows().size;
         // A static block is not drawn: each particle keeps its value, and its rest is the propagation's.
         Eigen::Index const drawn = StaticBlock ? 0 : count;
         m_normals.resize(std::size_t(normalSize * drawn));
-        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), normalSize, drawn};
+        auto z = Eigen::Map<BlockNormals>{m_normals.data(), normalSize, drawn};
         internal::fillStandardNormal(z, rng);
         // The particles and their Gaussians change below, so a density of the state is stale.
         m_state.m_stamp.touchValues();
         auto & conditionals = m_state.m_conditionals;
         auto const propagateGiven = wholePropagation(noise, propagate, inputs...);
 
-        m_moved.resize(std::size_t(pinnedSize * drawn));
-        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), pinnedSize, drawn};
+        m_moved.resize(std::size_t(sampledSize * drawn));
+        auto moved = Eigen::Map<BlockSamples>{m_moved.data(), sampledSize, drawn};
         // How the rest depends on the block under a propagation's covariance: conditioned on the block's draw, or,
         // with a static block known exactly, the rest's own block.
         auto const conditioningOf = [&](auto const & cov) {
@@ -1777,7 +1778,7 @@ private:
             }
             else
             {
-                return internal::pinnedConditioning(split, cov);
+                return internal::sampledConditioning(split, cov);
             }
         };
         // Writes particle i's rest mean given the propagation's whole mean, and its draw of the block.
@@ -1791,7 +1792,7 @@ private:
             }
             else
             {
-                internal::drawPinned(split, conditioning, mean, z.col(i), moved.col(i), restMean);
+                internal::drawSampledBlock(split, conditioning, mean, z.col(i), moved.col(i), restMean);
             }
         };
         if constexpr (Shared)
@@ -1860,23 +1861,23 @@ private:
             {
                 // Every particle's points are stepped by one call per batch first, and each particle's
                 // transform then takes its moments from its own outputs (decisions.md [batched-functions]).
-                using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
+                using SampledVector = typename Moments<typename StateType::SampledSpace, Scalar_>::VectorType;
                 using Split = std::remove_cvref_t<decltype(split)>;
-                using Step = internal::PinnedStep<Propagate, Split, PinnedVector>;
+                using Step = internal::PointGivenStep<Propagate, Split, SampledVector>;
                 using Problem = internal::Transform<Step const, Space_, GaussianParams<RestSpace, Scalar_>, Inputs...>;
                 auto const & method = m_steps.method();
                 // A point's whole state, assembled from the rest at the point and the particle's value.
                 auto const wholeAt = [&](Eigen::Index i, auto const & point) {
-                    PinnedVector const pinned = m_state.particle(i);
-                    return split.assemble(point, pinned);
+                    SampledVector const sampled = m_state.particle(i);
+                    return split.assemble(point, sampled);
                 };
                 auto const staged = internal::evaluatePointsForEach<Scalar_>(
                     policy,
                     method,
                     count,
                     [&](Eigen::Index i, auto const & use) {
-                        PinnedVector const pinned = m_state.particle(i);
-                        auto const f = Step{propagate, split, pinned};
+                        SampledVector const sampled = m_state.particle(i);
+                        auto const f = Step{propagate, split, sampled};
                         use(Problem{internal::SizedOutput{}, f, space, conditionals.conditional(i), inputs...});
                     },
                     m_batch,
@@ -1886,8 +1887,8 @@ private:
                         decltype(wholeAt)>{propagate.resolved(), propagate.timeStep(), wholeAt}
                 );
                 internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
-                    PinnedVector const pinned = m_state.particle(i);
-                    auto const f = Step{propagate, split, pinned};
+                    SampledVector const sampled = m_state.particle(i);
+                    auto const f = Step{propagate, split, sampled};
                     auto propagated = internal::transformGivenPoints(
                         method,
                         staged.given(i),
@@ -1917,17 +1918,18 @@ private:
                     m_batch
                 );
                 internal::forEachIndex(std::forward<P>(policy), count, [&](Eigen::Index i) {
-                    using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
-                    PinnedVector const pinned = m_state.particle(i);
+                    using SampledVector = typename Moments<typename StateType::SampledSpace, Scalar_>::VectorType;
+                    SampledVector const sampled = m_state.particle(i);
                     auto const & conditional = conditionals.conditional(i);
                     auto const given = evaluations.given(i);
                     auto step =
-                        resolved.stepFrom(split.assemble(conditional.mean(), pinned), given.value, given.jacobian);
-                    auto const f = internal::PinnedStep<Propagate, std::remove_cvref_t<decltype(split)>, PinnedVector>{
-                        propagate,
-                        split,
-                        pinned
-                    };
+                        resolved.stepFrom(split.assemble(conditional.mean(), sampled), given.value, given.jacobian);
+                    auto const f =
+                        internal::PointGivenStep<Propagate, std::remove_cvref_t<decltype(split)>, SampledVector>{
+                            propagate,
+                            split,
+                            sampled
+                        };
                     auto propagated = internal::transformGiven(
                         internal::GivenEvaluation<decltype(step.value) const &, decltype(step.jacobian) const &>{
                             step.value,
@@ -1963,7 +1965,7 @@ private:
     [[nodiscard]] auto
     wholePropagation(Derived const & noise, Propagate const & propagate, Inputs const &... inputs) const
     {
-        using PinnedVector = typename Moments<typename StateType::PinnedSpace, Scalar_>::VectorType;
+        using SampledVector = typename Moments<typename StateType::SampledSpace, Scalar_>::VectorType;
         using WholeMoments = Moments<Space_, Scalar_>;
         using RestMoments = Moments<RestSpace, Scalar_>;
         // The transition's columns for the rest, and their product with a rest covariance.
@@ -1997,11 +1999,11 @@ private:
                ) -> GaussianParams<Space_, Scalar_> {
             auto const & space = m_state.space();
             auto const & split = m_state.m_split;
-            PinnedVector const pinned = m_state.particle(i);
+            SampledVector const sampled = m_state.particle(i);
             auto const & conditional = m_state.m_conditionals.conditional(i);
             if constexpr (cached)
             {
-                typename WholeMoments::VectorType mean = propagate(split.assemble(conditional.mean(), pinned));
+                typename WholeMoments::VectorType mean = propagate(split.assemble(conditional.mean(), sampled));
                 normalizeValues(space, mean);
                 // Only the stored lower triangle is guaranteed, so it is mirrored before the product.
                 RestCross const cross = internal::multiply(
@@ -2016,7 +2018,7 @@ private:
             else
             {
                 static_cast<void>(restColumns);
-                return propagateWhole(m_steps.method(), noise, propagate, pinned, conditional, held...);
+                return propagateWhole(m_steps.method(), noise, propagate, sampled, conditional, held...);
             }
         };
     }
@@ -2347,12 +2349,12 @@ private:
     lookAhead(P & policy, M const & measurement, PriorOf const & priorOf)
     {
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
-        using PinnedDifference = typename Moments<typename StateType::PinnedSpace, Scalar_>::DifferenceVectorType;
+        using SampledDifference = typename Moments<typename StateType::SampledSpace, Scalar_>::DifferenceVectorType;
         auto const & split = m_state.m_split;
         Eigen::Index const count = m_state.size();
         m_lookAheads.resize(std::size_t(count));
         auto lookAheads = Eigen::Map<Weights>{m_lookAheads.data(), count};
-        auto const zero = PinnedDifference::Zero(split.pinnedDifferenceRows().size).eval();
+        auto const zero = SampledDifference::Zero(split.sampledDifferenceRows().size).eval();
         auto error = internal::FirstError{};
         internal::forEachIndex(policy, count, [&](Eigen::Index i) {
             auto const prior = priorOf(i);
@@ -2362,8 +2364,8 @@ private:
                 error.set(updated.error());
                 return;
             }
-            if (!internal::pinnedLogDensity(split, prior.covarianceLower(), zero)
-                || !internal::pinnedLogDensity(split, updated->branches.front().posterior.covarianceLower(), zero))
+            if (!internal::sampledLogDensity(split, prior.covarianceLower(), zero)
+                || !internal::sampledLogDensity(split, updated->branches.front().posterior.covarianceLower(), zero))
             {
                 error.set(NumericError::NotPositiveDefinite);
                 return;
@@ -2438,27 +2440,27 @@ private:
         PriorOf const & priorOf
     )
     {
-        using PinnedSpace = typename StateType::PinnedSpace;
-        using PinnedMoments = Moments<PinnedSpace, Scalar_>;
-        using PinnedSamples = SampleSet<PinnedSpace, Scalar_>;
-        using PinnedNormals = SampleSet<DifferenceSpace<PinnedSpace>, Scalar_>;
+        using SampledSpace = typename StateType::SampledSpace;
+        using SampledMoments = Moments<SampledSpace, Scalar_>;
+        using BlockSamples = SampleSet<SampledSpace, Scalar_>;
+        using BlockNormals = SampleSet<DifferenceSpace<SampledSpace>, Scalar_>;
         using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
         using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
-        constexpr int PinnedValues = valueDimensionAtCompileTime<PinnedSpace>;
-        constexpr int PinnedRows = PinnedMoments::DifferenceDimensionAtCompileTime;
+        constexpr int SampledValues = valueDimensionAtCompileTime<SampledSpace>;
+        constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
         auto const & split = m_state.m_split;
-        BlockRows const rows = split.pinnedRows();
-        BlockRows const differenceRows = split.pinnedDifferenceRows();
+        BlockRows const rows = split.sampledRows();
+        BlockRows const differenceRows = split.sampledDifferenceRows();
         Eigen::Index const count = m_state.size();
         Eigen::Index const values = valueDimension(m_state.space());
         Eigen::Index const differences = differenceDimension(m_state.space());
         Eigen::Index const stride = recordStride();
         m_normals.resize(std::size_t(differenceRows.size * count));
-        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), differenceRows.size, count};
+        auto z = Eigen::Map<BlockNormals>{m_normals.data(), differenceRows.size, count};
         internal::fillStandardNormal(z, rng);
         m_moved.resize(std::size_t(rows.size * count));
-        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), rows.size, count};
+        auto moved = Eigen::Map<BlockSamples>{m_moved.data(), rows.size, count};
         m_ratios.resize(std::size_t(count));
         auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
         m_lookAheads.resize(std::size_t(count));
@@ -2470,7 +2472,7 @@ private:
         auto const sharedConditioning = [&] {
             if constexpr (Shared)
             {
-                return internal::pinnedConditioning(split, priorOf(0).covarianceLower());
+                return internal::sampledConditioning(split, priorOf(0).covarianceLower());
             }
             else
             {
@@ -2487,7 +2489,7 @@ private:
                 }
                 else
                 {
-                    return internal::pinnedConditioning(split, prior.covarianceLower());
+                    return internal::sampledConditioning(split, prior.covarianceLower());
                 }
             }();
             auto const & conditioning = [&]() -> auto const & {
@@ -2516,8 +2518,8 @@ private:
                 );
                 auto const & proposal = updated->branches.front().posterior;
                 lookAheads(i) = updated->logLikelihood();
-                using PinnedMatrix = typename PinnedMoments::MatrixType;
-                PinnedMatrix const proposalCov = internal::blockOf<PinnedRows, PinnedRows>(
+                using SampledMatrix = typename SampledMoments::MatrixType;
+                SampledMatrix const proposalCov = internal::blockOf<SampledRows, SampledRows>(
                     proposal.covarianceLower(),
                     differenceRows.start,
                     differenceRows.start,
@@ -2526,18 +2528,18 @@ private:
                 );
                 auto const offset = internal::multiply(internal::defaultRoot(proposalCov), z.col(i)).eval();
                 moved.col(i) = Emrys::plus(
-                    split.pinnedSpace(),
-                    internal::middleRowsOf<PinnedValues>(proposal.mean(), rows.start, rows.size),
+                    split.sampledSpace(),
+                    internal::middleRowsOf<SampledValues>(proposal.mean(), rows.start, rows.size),
                     offset
                 );
                 auto const priorOffset = Emrys::minus(
-                                             split.pinnedSpace(),
+                                             split.sampledSpace(),
                                              moved.col(i),
-                                             internal::middleRowsOf<PinnedValues>(prior.mean(), rows.start, rows.size)
+                                             internal::middleRowsOf<SampledValues>(prior.mean(), rows.start, rows.size)
                 )
                                              .eval();
-                auto const logPrior = internal::pinnedLogDensity(split, prior.covarianceLower(), priorOffset);
-                auto const logProposal = internal::pinnedLogDensity(split, proposal.covarianceLower(), offset);
+                auto const logPrior = internal::sampledLogDensity(split, prior.covarianceLower(), priorOffset);
+                auto const logProposal = internal::sampledLogDensity(split, proposal.covarianceLower(), offset);
                 if (!logPrior || !logProposal)
                 {
                     error.set(NumericError::NotPositiveDefinite);
@@ -2553,7 +2555,7 @@ private:
             }
             else
             {
-                internal::drawPinned(split, conditioning, prior.mean(), z.col(i), moved.col(i), restMean);
+                internal::drawSampledBlock(split, conditioning, prior.mean(), z.col(i), moved.col(i), restMean);
                 ratios(i) = 0;
                 lookAheads(i) = 0;
                 writeRecord(record.col(i), values + differences * differences, prior);
@@ -2595,7 +2597,7 @@ private:
         RbParticleFilterUpdate<Scalar, ResultAllocator> & result
     )
     {
-        using PinnedSamples = SampleSet<typename StateType::PinnedSpace, Scalar_>;
+        using BlockSamples = SampleSet<typename StateType::SampledSpace, Scalar_>;
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
         using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
         Eigen::Index const count = m_state.size();
@@ -2623,7 +2625,7 @@ private:
         m_state.m_stamp.touchValues();
         m_state.m_conditionals.swap(m_posterior);
         m_state.m_particles.setStates(
-            Eigen::Map<PinnedSamples const>{m_moved.data(), m_state.pinnedRows().size, count}
+            Eigen::Map<BlockSamples const>{m_moved.data(), m_state.sampledRows().size, count}
         );
         if (auto const updated = update(policy, measurement, result); !updated)
         {
@@ -2688,20 +2690,20 @@ private:
     [[nodiscard]] Eigen::Index
     moveByMetropolis(P & policy, M const & measurement, G & rng)
     {
-        using PinnedSpace = typename StateType::PinnedSpace;
-        using PinnedMoments = Moments<PinnedSpace, Scalar_>;
-        using PinnedSamples = SampleSet<PinnedSpace, Scalar_>;
-        using PinnedNormals = SampleSet<DifferenceSpace<PinnedSpace>, Scalar_>;
+        using SampledSpace = typename StateType::SampledSpace;
+        using SampledMoments = Moments<SampledSpace, Scalar_>;
+        using BlockSamples = SampleSet<SampledSpace, Scalar_>;
+        using BlockNormals = SampleSet<DifferenceSpace<SampledSpace>, Scalar_>;
         using RestVector = typename Moments<RestSpace, Scalar_>::VectorType;
         using Weights = Eigen::Array<Scalar_, Eigen::Dynamic, 1>;
         using Records = Eigen::Matrix<Scalar_, Eigen::Dynamic, Eigen::Dynamic>;
-        constexpr int PinnedValues = valueDimensionAtCompileTime<PinnedSpace>;
-        constexpr int PinnedRows = PinnedMoments::DifferenceDimensionAtCompileTime;
+        constexpr int SampledValues = valueDimensionAtCompileTime<SampledSpace>;
+        constexpr int SampledRows = SampledMoments::DifferenceDimensionAtCompileTime;
         EMRYS_FILTER_ASSERT(m_recorded && "a Metropolis move follows the step() or auxiliaryStep() of its measurement");
         followResampling();
         auto const & split = m_state.m_split;
-        BlockRows const rows = split.pinnedRows();
-        BlockRows const differenceRows = split.pinnedDifferenceRows();
+        BlockRows const rows = split.sampledRows();
+        BlockRows const differenceRows = split.sampledDifferenceRows();
         Eigen::Index const count = m_state.size();
         Eigen::Index const values = valueDimension(m_state.space());
         Eigen::Index const differences = differenceDimension(m_state.space());
@@ -2710,7 +2712,7 @@ private:
         // A particle's normals, then the uniform it accepts by.
         m_normals.resize(std::size_t(differenceRows.size * count));
         m_lookAheads.resize(std::size_t(count));
-        auto z = Eigen::Map<PinnedNormals>{m_normals.data(), differenceRows.size, count};
+        auto z = Eigen::Map<BlockNormals>{m_normals.data(), differenceRows.size, count};
         auto uniforms = Eigen::Map<Weights>{m_lookAheads.data(), count};
         auto normal = std::normal_distribution<Scalar_>{};
         auto uniform = std::uniform_real_distribution<Scalar_>{};
@@ -2721,17 +2723,17 @@ private:
         }
         // The particles' values, to return to, and their candidates.
         m_held.resize(std::size_t(rows.size * count));
-        auto held = Eigen::Map<PinnedSamples>{m_held.data(), rows.size, count};
+        auto held = Eigen::Map<BlockSamples>{m_held.data(), rows.size, count};
         held = m_state.m_particles.states();
         m_moved.resize(std::size_t(rows.size * count));
-        auto moved = Eigen::Map<PinnedSamples>{m_moved.data(), rows.size, count};
+        auto moved = Eigen::Map<BlockSamples>{m_moved.data(), rows.size, count};
         m_ratios.resize(std::size_t(count));
         auto ratios = Eigen::Map<Weights>{m_ratios.data(), count};
         m_posterior.resizeLike(m_state.m_conditionals);
         auto const sharedConditioning = [&] {
             if constexpr (Shared)
             {
-                return internal::pinnedConditioning(split, readRecord(record.col(0), 0).covarianceLower());
+                return internal::sampledConditioning(split, readRecord(record.col(0), 0).covarianceLower());
             }
             else
             {
@@ -2748,7 +2750,7 @@ private:
                 }
                 else
                 {
-                    return internal::pinnedConditioning(split, prior.covarianceLower());
+                    return internal::sampledConditioning(split, prior.covarianceLower());
                 }
             }();
             auto const & conditioning = [&]() -> auto const & {
@@ -2761,8 +2763,8 @@ private:
                     return ownConditioning;
                 }
             }();
-            using PinnedMatrix = typename PinnedMoments::MatrixType;
-            PinnedMatrix const proposalCov = internal::blockOf<PinnedRows, PinnedRows>(
+            using SampledMatrix = typename SampledMoments::MatrixType;
+            SampledMatrix const proposalCov = internal::blockOf<SampledRows, SampledRows>(
                 proposal.covarianceLower(),
                 differenceRows.start,
                 differenceRows.start,
@@ -2771,18 +2773,18 @@ private:
             );
             auto const offset = internal::multiply(internal::defaultRoot(proposalCov), z.col(j)).eval();
             moved.col(j) = Emrys::plus(
-                split.pinnedSpace(),
-                internal::middleRowsOf<PinnedValues>(proposal.mean(), rows.start, rows.size),
+                split.sampledSpace(),
+                internal::middleRowsOf<SampledValues>(proposal.mean(), rows.start, rows.size),
                 offset
             );
             auto const priorOffset = Emrys::minus(
-                                         split.pinnedSpace(),
+                                         split.sampledSpace(),
                                          moved.col(j),
-                                         internal::middleRowsOf<PinnedValues>(prior.mean(), rows.start, rows.size)
+                                         internal::middleRowsOf<SampledValues>(prior.mean(), rows.start, rows.size)
             )
                                          .eval();
-            auto const logPrior = internal::pinnedLogDensity(split, prior.covarianceLower(), priorOffset);
-            auto const logProposal = internal::pinnedLogDensity(split, proposal.covarianceLower(), offset);
+            auto const logPrior = internal::sampledLogDensity(split, prior.covarianceLower(), priorOffset);
+            auto const logProposal = internal::sampledLogDensity(split, proposal.covarianceLower(), offset);
             // Not reached unless the step failed: it factored the same covariances.
             ratios(j) = logPrior && logProposal ? *logPrior - *logProposal : -Eigen::NumTraits<Scalar_>::infinity();
             RestVector restMean = Emrys::plus(

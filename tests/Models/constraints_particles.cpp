@@ -2,7 +2,7 @@
 // [state-constraints]): a particle set, whose inequality zeroes the weights outside its bounds and whose equality
 // projects each particle in the metric of their weighted covariance; a Rao-Blackwellized particle state, on its
 // sampled block and on the rest, with a shared covariance and with one per particle; and a grid state, regular and
-// of points, on its gridded block and on the rest. The Gaussian forms, mixtures, and hybrids are in constraints.cpp.
+// of points, on its sampled block and on the rest. The Gaussian forms, mixtures, and hybrids are in constraints.cpp.
 
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/GridGaussian.h>
@@ -362,7 +362,7 @@ makeRegularGrid()
 
 }  // namespace
 
-// On the gridded block, an inequality removes the cells whose centers lie outside its bounds, and the rest share
+// On the sampled block, an inequality removes the cells whose centers lie outside its bounds, and the rest share
 // the weight; on the rest, each cell's Gaussian is constrained as a Gaussian is.
 TEST(Constraint, AGridConstrainsItsCellsAndItsGaussians)
 {
@@ -394,7 +394,7 @@ TEST(Constraint, AGridConstrainsItsCellsAndItsGaussians)
     }
 }
 
-// A grid of points stores its centers, so an equality on the gridded block projects them, as a particle set's
+// A grid of points stores its centers, so an equality on the sampled block projects them, as a particle set's
 // particles are projected, and an inequality zeroes the weights of the centers outside it.
 TEST(Constraint, AGridOfPointsProjectsItsCenters)
 {

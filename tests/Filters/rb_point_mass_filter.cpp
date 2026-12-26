@@ -104,7 +104,7 @@ TEST(RbPointMassFilter, UpdateGivenABlockTakesAReturnedJacobian)
 
 // regularGrid<Position>() names the rest space and the cells type, tagged by the block with an axis
 // per coordinate, numbers its cells with the last axis fastest, maps coordinates to centers from
-// its first, and reports the pinned rows and rest indices.
+// its first, and reports the sampled rows and rest indices.
 TEST(RbPointMassFilter, GridsHaveTheirCellsInOrder)
 {
     auto const grid = regularGrid<State, Position>(Eigen::Vector2d{-10, 5}, Eigen::Vector2d{2, 0.5}, {3, 4});
@@ -124,7 +124,7 @@ TEST(RbPointMassFilter, GridsHaveTheirCellsInOrder)
     EXPECT_EQ(grid.center(1), (Eigen::Vector2d{-10, 5.5}));
     EXPECT_EQ(grid.center(4), (Eigen::Vector2d{-8, 5}));
     EXPECT_EQ(grid.center(grid.cells().value({2, 3})), (Eigen::Vector2d{-6, 6.5}));
-    EXPECT_EQ(grid.pinnedRows().start, 0);
+    EXPECT_EQ(grid.sampledRows().start, 0);
     EXPECT_EQ(grid.restIndices(), (Eigen::Vector2<Eigen::Index>{2, 3}));
 }
 
@@ -560,9 +560,9 @@ TEST(RbPointMassFilter, CellsMayHaveCovariancesOfTheirOwn)
     auto joint = Eigen::Array3d{};
     for (Eigen::Index c = 0; c < 3; ++c)
     {
-        Eigen::Vector2d const pinned = centers.col(c);
+        Eigen::Vector2d const sampled = centers.col(c);
         auto const expected =
-            update(initialRest(), makeRange(z, beacons[1], methods::linearized()), given<Position>(State{}, pinned));
+            update(initialRest(), makeRange(z, beacons[1], methods::linearized()), given<Position>(State{}, sampled));
         ASSERT_TRUE(expected) << c;
         EXPECT_NEAR(result->logLikelihoods()(c), expected->logLikelihood(), 1e-12) << c;
         EXPECT_TRUE(filter.state().conditional(c).mean().isApprox(expected->branches[0].posterior.mean(), 1e-12)) << c;

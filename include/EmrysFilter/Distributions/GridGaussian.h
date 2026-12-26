@@ -261,7 +261,7 @@ public:
     /** The discrete space of cells. */
     using CellsType = Cells_;
 
-    /** The path naming the fixed block. */
+    /** The path naming the sampled block. */
     using PathType = Path_;
 
     /** SharedCovariance or PerPointCovariance. */
@@ -270,20 +270,20 @@ public:
     /** The allocator, re-bound per buffer. */
     using allocator_type = Allocator_;
 
-    /** The space of the fixed block. */
-    using PinnedSpace = typename internal::BlockSplit<Space_, Path_>::PinnedSpace;
+    /** The space of the sampled block. */
+    using SampledSpace = typename internal::BlockSplit<Space_, Path_>::SampledSpace;
 
     /** The space of the rest of the state, in order. */
     using RestSpace = typename internal::BlockSplit<Space_, Path_>::RestSpace;
 
     /** A plain matrix of centers, one per column, laid out as centers() is. */
-    using CentersType = SampleSet<PinnedSpace, Scalar_>;
+    using CentersType = SampleSet<SampledSpace, Scalar_>;
 
     /** A value of the block, such as a center. */
-    using PinnedVector = typename Moments<PinnedSpace, Scalar_>::VectorType;
+    using SampledVector = typename Moments<SampledSpace, Scalar_>::VectorType;
 
     /** A covariance over the block. */
-    using PinnedMatrix = typename Moments<PinnedSpace, Scalar_>::MatrixType;
+    using SampledMatrix = typename Moments<SampledSpace, Scalar_>::MatrixType;
 
     /** Whether the grid is regular: its cells are GridCells, and its centers are computed. */
     static constexpr bool Regular = internal::IsGridCells<Cells_>::value;
@@ -301,7 +301,7 @@ public:
      */
     template <
         typename CentersDerived,
-        internal::CellCovarianceArgument<PinnedMatrix> Cell = std::optional<PinnedMatrix>>
+        internal::CellCovarianceArgument<SampledMatrix> Cell = std::optional<SampledMatrix>>
     PointGrid(
         Space_ space,
         Cells_ cells,
@@ -324,7 +324,7 @@ public:
         Space_ space,
         Cells_ cells,
         Eigen::MatrixBase<CentersDerived> const & centers,
-        std::span<PinnedMatrix const> cellCovariances,
+        std::span<SampledMatrix const> cellCovariances,
         Allocator_ const & allocator = {}
     )
         requires(!Shared && !Regular)
@@ -338,12 +338,12 @@ public:
      * each coordinate scaling its axis's spacing, and \a cellCovariance, every cell's covariance
      * about its center (none by default), as PointGrid(space, cells, centers, cellCovariance) takes it.
      */
-    template <internal::CellCovarianceArgument<PinnedMatrix> Cell = std::optional<PinnedMatrix>>
+    template <internal::CellCovarianceArgument<SampledMatrix> Cell = std::optional<SampledMatrix>>
     PointGrid(
         Space_ space,
         Cells_ cells,
-        PinnedVector first,
-        PinnedVector spacing,
+        SampledVector first,
+        SampledVector spacing,
         Cell const & cellCovariance = {},
         Allocator_ const & allocator = {}
     )
@@ -359,9 +359,9 @@ public:
     PointGrid(
         Space_ space,
         Cells_ cells,
-        PinnedVector first,
-        PinnedVector spacing,
-        std::span<PinnedMatrix const> cellCovariances,
+        SampledVector first,
+        SampledVector spacing,
+        std::span<SampledMatrix const> cellCovariances,
         Allocator_ const & allocator = {}
     )
         requires(!Shared && Regular)
@@ -391,11 +391,11 @@ public:
         return m_cells;
     }
 
-    /** \returns the fixed block's space, with its parameters */
-    [[nodiscard]] PinnedSpace const &
-    pinnedSpace() const
+    /** \returns the sampled block's space, with its parameters */
+    [[nodiscard]] SampledSpace const &
+    sampledSpace() const
     {
-        return m_split.pinnedSpace();
+        return m_split.sampledSpace();
     }
 
     /** \returns the space of the rest of the state, in order */
@@ -413,40 +413,40 @@ public:
     }
 
     /** \returns the center of the cell with flat index \a cell */
-    [[nodiscard]] PinnedVector
+    [[nodiscard]] SampledVector
     center(Eigen::Index cell) const
     {
         EMRYS_FILTER_ASSERT(cell >= 0 && cell < size() && "the cell is out of range");
         if constexpr (Regular)
         {
             auto const coordinates = m_cells.coordinates(cell);
-            PinnedVector result = m_first;
+            SampledVector result = m_first;
             for (std::size_t i = 0; i < coordinates.size(); ++i)
             {
                 Eigen::Index const row = Eigen::Index(i);
                 result(row) += Scalar(coordinates[i]) * m_spacing(row);
             }
-            normalizeValues(pinnedSpace(), result);
+            normalizeValues(sampledSpace(), result);
             return result;
         }
         else
         {
             Eigen::Index const count = size();
             [[assume(cell >= 0 && cell < count)]];
-            return PinnedVector{centers().col(cell)};
+            return SampledVector{centers().col(cell)};
         }
     }
 
     /** \returns every cell's center, one per column */
-    [[nodiscard]] ConstSampleSetMap<PinnedSpace, Scalar_>
+    [[nodiscard]] ConstSampleSetMap<SampledSpace, Scalar_>
     centers() const
         requires(!Regular)
     {
-        return {m_centers.data(), pinnedRows().size, size()};
+        return {m_centers.data(), sampledRows().size, size()};
     }
 
     /** \returns the center of the first cell of a regular grid */
-    [[nodiscard]] PinnedVector const &
+    [[nodiscard]] SampledVector const &
     first() const
         requires Regular
     {
@@ -454,7 +454,7 @@ public:
     }
 
     /** \returns the spacing of a regular grid along each axis */
-    [[nodiscard]] PinnedVector const &
+    [[nodiscard]] SampledVector const &
     spacing() const
         requires Regular
     {
@@ -469,7 +469,7 @@ public:
     }
 
     /** \returns the covariance about its center of the cell with flat index \a cell; the cells must have them */
-    [[nodiscard]] PinnedMatrix const &
+    [[nodiscard]] SampledMatrix const &
     cellCovariance(Eigen::Index cell) const
     {
         EMRYS_FILTER_ASSERT(hasCellCovariance() && "the cells are point masses");
@@ -482,11 +482,11 @@ public:
         return m_cellCovariances[Shared ? 0 : std::size_t(cell)];
     }
 
-    /** \returns the rows of the fixed block in the whole state */
+    /** \returns the rows of the sampled block in the whole state */
     [[nodiscard]] BlockRows
-    pinnedRows() const
+    sampledRows() const
     {
-        return m_split.pinnedRows();
+        return m_split.sampledRows();
     }
 
     /** \returns the rows of the rest of the state in the whole state, in order */
@@ -496,11 +496,11 @@ public:
         return m_split.restIndices();
     }
 
-    /** \returns the rows of the fixed block in the whole state's differences */
+    /** \returns the rows of the sampled block in the whole state's differences */
     [[nodiscard]] BlockRows
-    pinnedDifferenceRows() const
+    sampledDifferenceRows() const
     {
-        return m_split.pinnedDifferenceRows();
+        return m_split.sampledDifferenceRows();
     }
 
     /** \returns the rows of the rest of the state in the whole state's differences, in order */
@@ -523,9 +523,9 @@ private:
      */
     template <typename Cell>
     PointGrid(Parts, Space_ space, Cells_ cells, Cell const & cellCovariance, Allocator_ const & allocator)
-        : PointGrid{Parts{}, std::move(space), std::move(cells), std::span<PinnedMatrix const>{}, allocator}
+        : PointGrid{Parts{}, std::move(space), std::move(cells), std::span<SampledMatrix const>{}, allocator}
     {
-        if (auto covariance = internal::cellCovarianceOf<PinnedMatrix>(cellCovariance, pinnedDifferenceRows().size))
+        if (auto covariance = internal::cellCovarianceOf<SampledMatrix>(cellCovariance, sampledDifferenceRows().size))
         {
             checkCovariance(*covariance);
             m_cellCovariances.push_back(std::move(*covariance));
@@ -539,7 +539,7 @@ private:
         Parts,
         Space_ space,
         Cells_ cells,
-        std::span<PinnedMatrix const> cellCovariances,
+        std::span<SampledMatrix const> cellCovariances,
         Allocator_ const & allocator
     )
         : m_space{std::move(space)}
@@ -551,7 +551,7 @@ private:
         EMRYS_FILTER_ASSERT(
             (Shared || Eigen::Index(m_cellCovariances.size()) == size()) && "give one covariance per cell"
         );
-        for (PinnedMatrix const & covariance : m_cellCovariances)
+        for (SampledMatrix const & covariance : m_cellCovariances)
         {
             checkCovariance(covariance);
         }
@@ -563,20 +563,20 @@ private:
     setCenters(Eigen::MatrixBase<CentersDerived> const & centers)
     {
         EMRYS_FILTER_ASSERT(centers.cols() == m_cells.cardinality() && "give one center per cell");
-        EMRYS_FILTER_ASSERT(centers.rows() == pinnedRows().size && "the centers do not fit the block");
+        EMRYS_FILTER_ASSERT(centers.rows() == sampledRows().size && "the centers do not fit the block");
         m_centers.resize(std::size_t(centers.size()));
-        auto stored = SampleSetMap<PinnedSpace, Scalar_>{m_centers.data(), centers.rows(), centers.cols()};
+        auto stored = SampleSetMap<SampledSpace, Scalar_>{m_centers.data(), centers.rows(), centers.cols()};
         stored = centers;
-        normalizeValues(pinnedSpace(), stored);
+        normalizeValues(sampledSpace(), stored);
     }
 
     /** Stores a regular grid's \a first center and \a spacing, one entry per axis. */
     void
-    setGeometry(PinnedVector first, PinnedVector spacing)
+    setGeometry(SampledVector first, SampledVector spacing)
     {
         EMRYS_FILTER_ASSERT(
-            first.size() == pinnedRows().size && spacing.size() == pinnedRows().size
-            && pinnedRows().size == Eigen::Index(Cells_::AxisCount)
+            first.size() == sampledRows().size && spacing.size() == sampledRows().size
+            && sampledRows().size == Eigen::Index(Cells_::AxisCount)
             && "give the first point and spacing per axis, one axis per coordinate of the block"
         );
         m_first = std::move(first);
@@ -585,27 +585,27 @@ private:
 
     /** A programmer error unless \a covariance is square over the block's differences. */
     void
-    checkCovariance([[maybe_unused]] PinnedMatrix const & covariance) const
+    checkCovariance([[maybe_unused]] SampledMatrix const & covariance) const
     {
         EMRYS_FILTER_ASSERT(
-            covariance.rows() == pinnedDifferenceRows().size && covariance.cols() == pinnedDifferenceRows().size
+            covariance.rows() == sampledDifferenceRows().size && covariance.cols() == sampledDifferenceRows().size
             && "a cell covariance does not fit the block"
         );
     }
 
     /** Allocates the cell covariances. */
-    using MatrixAllocator = internal::ReBound<Allocator_, PinnedMatrix>;
+    using MatrixAllocator = internal::ReBound<Allocator_, SampledMatrix>;
 
     /** Allocates the stored centers. */
     using ScalarAllocator = internal::ReBound<Allocator_, Scalar_>;
 
-    Space_ m_space;                                                ///< the whole state space
-    Cells_ m_cells;                                                ///< the discrete space of cells
-    internal::BlockSplit<Space_, Path_> m_split;                   ///< the state divided into block and rest
-    internal::Buffer<PinnedMatrix, Allocator_> m_cellCovariances;  ///< none, one shared, or one per cell
-    internal::Buffer<Scalar_, Allocator_> m_centers;               ///< not regular: one per cell, column-major
-    PinnedVector m_first;                                          ///< regular: the first cell's center
-    PinnedVector m_spacing;                                        ///< regular: the spacing along each axis
+    Space_ m_space;                                                 ///< the whole state space
+    Cells_ m_cells;                                                 ///< the discrete space of cells
+    internal::BlockSplit<Space_, Path_> m_split;                    ///< the state divided into block and rest
+    internal::Buffer<SampledMatrix, Allocator_> m_cellCovariances;  ///< none, one shared, or one per cell
+    internal::Buffer<Scalar_, Allocator_> m_centers;                ///< not regular: one per cell, column-major
+    SampledVector m_first;                                          ///< regular: the first cell's center
+    SampledVector m_spacing;                                        ///< regular: the spacing along each axis
 };
 
 /** \ingroup Distributions
@@ -732,8 +732,8 @@ regularGrid(
     return Grid{
         std::move(space),
         internal::regularCells<typename Grid::CellsType>(counts),
-        typename Grid::PinnedVector{first},
-        typename Grid::PinnedVector{spacing},
+        typename Grid::SampledVector{first},
+        typename Grid::SampledVector{spacing},
         cellCovariance,
         allocator
     };
@@ -760,8 +760,8 @@ regularGrid(
     return Grid{
         std::move(space),
         internal::regularCells<typename Grid::CellsType>(counts),
-        typename Grid::PinnedVector{first},
-        typename Grid::PinnedVector{spacing},
+        typename Grid::SampledVector{first},
+        typename Grid::SampledVector{spacing},
         cellCovariances,
         allocator
     };
@@ -829,11 +829,11 @@ public:
     /** The whole state space. */
     using SpaceType = typename Grid::SpaceType;
 
-    /** The path naming the fixed block. */
+    /** The path naming the sampled block. */
     using PathType = typename Grid::PathType;
 
-    /** The fixed block's space. */
-    using PinnedSpace = typename Grid::PinnedSpace;
+    /** The sampled block's space. */
+    using SampledSpace = typename Grid::SampledSpace;
 
     /** The rest's space. */
     using RestSpace = typename Grid::RestSpace;
@@ -854,11 +854,11 @@ public:
         return m_grid.space();
     }
 
-    /** \returns the space of the fixed block */
-    [[nodiscard]] PinnedSpace const &
-    pinnedSpace() const
+    /** \returns the space of the sampled block */
+    [[nodiscard]] SampledSpace const &
+    sampledSpace() const
     {
-        return m_grid.pinnedSpace();
+        return m_grid.sampledSpace();
     }
 
     /** \returns the space of the rest of the state, in order */
@@ -868,11 +868,11 @@ public:
         return m_grid.restSpace();
     }
 
-    /** \returns the fixed block's rows in a whole state's values */
+    /** \returns the sampled block's rows in a whole state's values */
     [[nodiscard]] BlockRows
-    pinnedRows() const
+    sampledRows() const
     {
-        return m_grid.pinnedRows();
+        return m_grid.sampledRows();
     }
 
     /** \returns the rest's rows in a whole state's values, in order */
@@ -882,11 +882,11 @@ public:
         return m_grid.restIndices();
     }
 
-    /** \returns the fixed block's rows in a whole state's differences */
+    /** \returns the sampled block's rows in a whole state's differences */
     [[nodiscard]] BlockRows
-    pinnedDifferenceRows() const
+    sampledDifferenceRows() const
     {
-        return m_grid.pinnedDifferenceRows();
+        return m_grid.sampledDifferenceRows();
     }
 
     /** \returns the rest's rows in a whole state's differences, in order */
@@ -1019,8 +1019,8 @@ public:
     /** The rest's space, in order. */
     using RestSpace = typename Grid_::RestSpace;
 
-    /** The fixed block's space. */
-    using PinnedSpace = typename Grid_::PinnedSpace;
+    /** The sampled block's space. */
+    using SampledSpace = typename Grid_::SampledSpace;
 
     /** SharedCovariance or PerPointCovariance. */
     using CovarianceType = Covariance_;
@@ -1349,7 +1349,7 @@ private:
     }
 
     /** \returns the whole state as one %Gaussian, moment-matched over the live cells: the centers'
-     * spread and each cell's covariance about its center for the fixed block, and the cells'
+     * spread and each cell's covariance about its center for the sampled block, and the cells'
      * Gaussians, each hybrid collapsed over its modes first, for the rest. The cells must have been
      * checked, as a density's check makes sure.
      */
@@ -1600,7 +1600,7 @@ public:
     }
 
     /** \returns the whole state as one %Gaussian, moment-matched over the live cells: the centers'
-     * spread and each cell's covariance about its center for the fixed block, and the cells'
+     * spread and each cell's covariance about its center for the sampled block, and the cells'
      * Gaussians, or each cell's hybrid collapsed over its modes, for the rest
      */
     [[nodiscard]] GaussianParams<SpaceType, Scalar>

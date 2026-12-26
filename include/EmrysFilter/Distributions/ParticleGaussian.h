@@ -89,11 +89,11 @@ class ParticlePoints
 {
 public:
 
-    using Scalar = typename Particles::Scalar;        ///< the scalar type
-    using SpaceType = Space_;                         ///< the whole state space
-    using PathType = typename Split::PathType;        ///< the path naming the sampled block
-    using PinnedSpace = typename Split::PinnedSpace;  ///< the sampled block's space
-    using RestSpace = typename Split::RestSpace;      ///< the rest's space
+    using Scalar = typename Particles::Scalar;          ///< the scalar type
+    using SpaceType = Space_;                           ///< the whole state space
+    using PathType = typename Split::PathType;          ///< the path naming the sampled block
+    using SampledSpace = typename Split::SampledSpace;  ///< the sampled block's space
+    using RestSpace = typename Split::RestSpace;        ///< the rest's space
 
     /** Whether each particle has a kernel, which addKernel() adds; with a shared kernel they are point masses. */
     static constexpr bool HasKernels = !Particles::HasSharedKernel;
@@ -119,11 +119,11 @@ public:
         return m_split.restSpace();
     }
 
-    /** \returns the fixed block's rows in a whole state's values */
+    /** \returns the sampled block's rows in a whole state's values */
     [[nodiscard]] BlockRows
-    pinnedRows() const
+    sampledRows() const
     {
-        return m_split.pinnedRows();
+        return m_split.sampledRows();
     }
 
     /** \returns the rest's rows in a whole state's values, in order */
@@ -133,11 +133,11 @@ public:
         return m_split.restIndices();
     }
 
-    /** \returns the fixed block's rows in a whole state's differences */
+    /** \returns the sampled block's rows in a whole state's differences */
     [[nodiscard]] BlockRows
-    pinnedDifferenceRows() const
+    sampledDifferenceRows() const
     {
-        return m_split.pinnedDifferenceRows();
+        return m_split.sampledDifferenceRows();
     }
 
     /** \returns the rest's rows in a whole state's differences, in order */
@@ -265,18 +265,18 @@ class ParticleGaussianParams
 
 public:
 
-    using Scalar = Scalar_;                           ///< the scalar type
-    using SpaceType = Space_;                         ///< the whole state space
-    using PathType = Path_;                           ///< the path naming the sampled block
-    using PinnedSpace = typename Split::PinnedSpace;  ///< the sampled block's space
-    using RestSpace = typename Split::RestSpace;      ///< the rest's space, in order
-    using CovarianceType = Covariance_;               ///< SharedCovariance or PerPointCovariance
-    using KernelsType = Kernels_;                     ///< the particles' kernels
+    using Scalar = Scalar_;                             ///< the scalar type
+    using SpaceType = Space_;                           ///< the whole state space
+    using PathType = Path_;                             ///< the path naming the sampled block
+    using SampledSpace = typename Split::SampledSpace;  ///< the sampled block's space
+    using RestSpace = typename Split::RestSpace;        ///< the rest's space, in order
+    using CovarianceType = Covariance_;                 ///< SharedCovariance or PerPointCovariance
+    using KernelsType = Kernels_;                       ///< the particles' kernels
     using ConditionalType = Params<Component_>;  ///< a particle's distribution over the rest: a %Gaussian or a hybrid
     using allocator_type = Allocator_;           ///< the allocator, re-bound per buffer
-    using ParticlesType = ParticleSet<PinnedSpace, Kernels_, Scalar_, Allocator_>;  ///< the particles of the block
-    using WeightArrayType = typename ParticlesType::WeightArrayType;                ///< one entry per particle
-    using LogWeightsType = typename ParticlesType::LogWeightsType;                  ///< the particles' log-weights map
+    using ParticlesType = ParticleSet<SampledSpace, Kernels_, Scalar_, Allocator_>;  ///< the particles of the block
+    using WeightArrayType = typename ParticlesType::WeightArrayType;                 ///< one entry per particle
+    using LogWeightsType = typename ParticlesType::LogWeightsType;                   ///< the particles' log-weights map
     using MeansType = SampleSet<RestSpace, Scalar_>;  ///< means over the rest, one per column
     using DensityType =
         ParticleGaussian<Space_, Path_, Covariance_, Kernels_, Scalar_, Allocator_, Component_>;  ///< what toDensity()
@@ -366,10 +366,10 @@ public:
     }
 
     /** \returns the sampled block's space, with its parameters */
-    [[nodiscard]] PinnedSpace const &
-    pinnedSpace() const
+    [[nodiscard]] SampledSpace const &
+    sampledSpace() const
     {
-        return m_split.pinnedSpace();
+        return m_split.sampledSpace();
     }
 
     /** \returns the space of the rest of the state, in order */
@@ -381,9 +381,9 @@ public:
 
     /** \returns the rows of the sampled block in the whole state */
     [[nodiscard]] BlockRows
-    pinnedRows() const
+    sampledRows() const
     {
-        return m_split.pinnedRows();
+        return m_split.sampledRows();
     }
 
     /** \returns the rows of the rest of the state in the whole state, in order */
@@ -395,9 +395,9 @@ public:
 
     /** \returns the rows of the sampled block in the whole state's differences */
     [[nodiscard]] BlockRows
-    pinnedDifferenceRows() const
+    sampledDifferenceRows() const
     {
-        return m_split.pinnedDifferenceRows();
+        return m_split.sampledDifferenceRows();
     }
 
     /** \returns the rows of the rest of the state in the whole state's differences, in order */
@@ -771,7 +771,7 @@ private:
     check() const
     {
         EMRYS_FILTER_ASSERT(!m_particles.empty() && "a Rao-Blackwellized state needs a particle");
-        EMRYS_FILTER_ASSERT(m_particles.valueDimension() == pinnedRows().size && "the particles do not fit the block");
+        EMRYS_FILTER_ASSERT(m_particles.valueDimension() == sampledRows().size && "the particles do not fit the block");
     }
 
     /** Multiplies the weights by \a logLikelihoods, one per particle, normalizes them, and swaps
@@ -880,7 +880,7 @@ public:
     using ParamsType = ParticleGaussianParams<Space_, Path_, Covariance_, Kernels_, Scalar_, Allocator_, Component_>;
     using Scalar = Scalar_;                                        ///< the scalar type
     using SpaceType = Space_;                                      ///< the whole state space
-    using PinnedSpace = typename ParamsType::PinnedSpace;          ///< the sampled block's space
+    using SampledSpace = typename ParamsType::SampledSpace;        ///< the sampled block's space
     using RestSpace = typename ParamsType::RestSpace;              ///< the rest's space, in order
     using ConditionalType = typename ParamsType::ConditionalType;  ///< a particle's distribution over the rest
     using ParticlesType = typename ParamsType::ParticlesType;      ///< the particles of the block
@@ -970,7 +970,7 @@ template <
 [[nodiscard]] auto
 particleGaussian(
     S space,
-    ParticleSet<typename internal::BlockSplit<S, P>::PinnedSpace, Kernels, Scalar, Allocator> particles,
+    ParticleSet<typename internal::BlockSplit<S, P>::SampledSpace, Kernels, Scalar, Allocator> particles,
     GaussianParams<typename internal::BlockSplit<S, P>::RestSpace, Scalar> const & conditional,
     Covariance covariance = {}
 )
@@ -1000,7 +1000,7 @@ template <
 [[nodiscard]] auto
 particleGaussian(
     S space,
-    ParticleSet<typename internal::BlockSplit<S, P>::PinnedSpace, Kernels, Scalar, Allocator> particles,
+    ParticleSet<typename internal::BlockSplit<S, P>::SampledSpace, Kernels, Scalar, Allocator> particles,
     HybridParams<Component, ModeSpace, HybridAllocator> const & conditional
 )
 {
@@ -1043,16 +1043,16 @@ drawParticleGaussian(
     using RestVector = typename Conditional::VectorType;
     EMRYS_FILTER_ASSERT(count > 0 && "draw at least one particle");
     auto const split = internal::BlockSplit<S, P>{joint.space()};
-    auto const conditioning = internal::pinnedConditioning(split, joint.covarianceLower());
+    auto const conditioning = internal::sampledConditioning(split, joint.covarianceLower());
     auto conditionals = internal::ParticleGaussianAccess::ConditionalsOf<Result>{
         Conditional{split.restSpace(), RestVector{joint.mean()(split.restIndices())}, conditioning.cov},
         count,
         allocator
     };
-    auto particles = ParticlesType{split.pinnedSpace(), allocator};
+    auto particles = ParticlesType{split.sampledSpace(), allocator};
     internal::ParticleSetAccess::assignBy(particles, count, [&](auto && states) {
-        auto z = internal::uninitialized<DifferenceVector<typename Result::PinnedSpace, Scalar>>();
-        z.resize(split.pinnedDifferenceRows().size);
+        auto z = internal::uninitialized<DifferenceVector<typename Result::SampledSpace, Scalar>>();
+        z.resize(split.sampledDifferenceRows().size);
         auto normal = std::normal_distribution<Scalar>{};
         for (Eigen::Index i = 0; i < count; ++i)
         {
@@ -1060,12 +1060,12 @@ drawParticleGaussian(
             if constexpr (std::is_same_v<Covariance, SharedCovariance>)
             {
                 auto means = conditionals.means();
-                internal::drawPinned(split, conditioning, joint.mean(), z, states.col(i), means.col(i));
+                internal::drawSampledBlock(split, conditioning, joint.mean(), z, states.col(i), means.col(i));
             }
             else
             {
                 auto mean = internal::uninitialized<RestVector>();
-                internal::drawPinned(split, conditioning, joint.mean(), z, states.col(i), mean);
+                internal::drawSampledBlock(split, conditioning, joint.mean(), z, states.col(i), mean);
                 conditionals.conditional(i).setMean(mean);
             }
         }

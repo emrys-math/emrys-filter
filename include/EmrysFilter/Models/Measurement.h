@@ -1180,15 +1180,15 @@ inline constexpr bool stagesPointsUpdate = [] {
 /** How evaluatePointsForEach() lays out the points of updates by the resolved measurement \a R and calls
  * its batched function over them: at a point, the model's input gathered from the point's arguments,
  * the blocks read and the call's uncertain inputs, as ResolvedFunction::evaluateBatch() lays out the
- * transform's own batch, or where \a Pinned is a PinnedMeasurement, from the whole state it assembles
+ * transform's own batch, or where \a Given is a BlockGivenMeasurement, from the whole state it assembles
  * from the first two, the rest and the given block, and the inputs after them, as
- * PinnedMeasurement::evaluateBatch() does; so that each output is the one that batch gives it.
+ * BlockGivenMeasurement::evaluateBatch() does; so that each output is the one that batch gives it.
  */
-template <typename R, typename Pinned = void>
+template <typename R, typename Given = void>
 struct MeasurementColumns
 {
-    R const & resolved;     ///< the resolved measurement
-    Pinned const * pinned;  ///< the model over the rest and a given block, or null where a point reads blocks
+    R const & resolved;   ///< the resolved measurement
+    Given const * given;  ///< the model over the rest and a given block, or null where a point reads blocks
 
     /** \returns the rows of the model's input */
     [[nodiscard]] Eigen::Index
@@ -1234,7 +1234,7 @@ struct MeasurementColumns
     put(Problem const & problem, Eigen::Index, Point const & point, Column && column, Output &&) const
     {
         using T = typename std::remove_cvref_t<Column>::Scalar;
-        if constexpr (std::is_void_v<Pinned>)
+        if constexpr (std::is_void_v<Given>)
         {
             [&]<std::size_t... I>(std::index_sequence<I...>) {
                 column = resolved.template gather<T>(
@@ -1248,7 +1248,7 @@ struct MeasurementColumns
             [&]<std::size_t... I>(std::index_sequence<I...>) {
                 resolved.template gatherAtState<T>(
                     column,
-                    pinned->wholeState(
+                    given->wholeState(
                         problem.template argumentColumns<0>(point),
                         problem.template argumentColumns<1>(point)
                     ),
@@ -2166,7 +2166,7 @@ struct GivenSpaceOf<Space, P, NoSelection>
  * them. Holds the measurement \a M resolved against \a Space, for a state in \a StateScalar.
  */
 template <typename StateScalar, typename Space, typename P, typename M, typename Selection = NoSelection>
-class PinnedMeasurement
+class BlockGivenMeasurement
 {
 public:
 
@@ -2192,30 +2192,30 @@ private:
         std::is_same_v<Selection, NoSelection> || RepetitionIndex<Selection> || selectsOneRun<P, Selection>;
 
     /** The given block's difference dimension. */
-    static constexpr int PinnedD = valueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
+    static constexpr int GivenD = valueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
 
     /** A bound on it. */
-    static constexpr int PinnedDMax = maxValueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
+    static constexpr int GivenDMax = maxValueDimensionAtCompileTime<DifferenceSpace<GivenSpace>>;
 
     /** The rest's difference dimension. */
-    static constexpr int RestD = D == Eigen::Dynamic || PinnedD == Eigen::Dynamic ? Eigen::Dynamic : D - PinnedD;
+    static constexpr int RestD = D == Eigen::Dynamic || GivenD == Eigen::Dynamic ? Eigen::Dynamic : D - GivenD;
 
     static constexpr int RestDMax = RestD == Eigen::Dynamic ? DMax : RestD;  ///< a bound on it
 
     /** The given block's value dimension. */
-    static constexpr int PinnedN = valueDimensionAtCompileTime<GivenSpace>;
+    static constexpr int GivenN = valueDimensionAtCompileTime<GivenSpace>;
 
     /** A bound on it. */
-    static constexpr int PinnedNMax = maxValueDimensionAtCompileTime<GivenSpace>;
+    static constexpr int GivenNMax = maxValueDimensionAtCompileTime<GivenSpace>;
 
     /** The indices of the given coordinates, in values and in differences, where they are not one
      * run, and of the rest's differences; nothing otherwise.
      */
     struct ListedRows
     {
-        IndexVector<PinnedN, PinnedNMax> given;             ///< the given value coordinates
-        IndexVector<PinnedD, PinnedDMax> givenDifferences;  ///< the given difference coordinates
-        IndexVector<RestD, RestDMax> restDifferences;       ///< the difference coordinates outside them
+        IndexVector<GivenN, GivenNMax> given;             ///< the given value coordinates
+        IndexVector<GivenD, GivenDMax> givenDifferences;  ///< the given difference coordinates
+        IndexVector<RestD, RestDMax> restDifferences;     ///< the difference coordinates outside them
     };
 
     /** \returns the given rows of \a space with \a selection where they are one run, in values, or in
@@ -2248,7 +2248,7 @@ private:
     }
 
     /** The rest's value dimension. */
-    static constexpr int RestN = N == Eigen::Dynamic || PinnedN == Eigen::Dynamic ? Eigen::Dynamic : N - PinnedN;
+    static constexpr int RestN = N == Eigen::Dynamic || GivenN == Eigen::Dynamic ? Eigen::Dynamic : N - GivenN;
 
     static constexpr int RestNMax = RestN == Eigen::Dynamic ? NMax : RestN;  ///< a bound on it
 
@@ -2257,7 +2257,7 @@ public:
     /** Resolves \a measurement against \a space and the given block's rows and the rest's in it;
      * the measurement outlives this.
      */
-    PinnedMeasurement(Space const & space, M const & measurement, Selection const & selection = {})
+    BlockGivenMeasurement(Space const & space, M const & measurement, Selection const & selection = {})
         : m_resolved{measurement, space}
         , m_size{valueDimension(space)}
         , m_differenceSize{differenceDimension(space)}
@@ -2306,9 +2306,9 @@ public:
      * function returns comes back as one block per argument (see ArgumentJacobians): the rest's,
      * the given block's, and each input's (decisions.md [returned-jacobians]).
      */
-    template <typename X, typename Pinned, typename... Inputs>
+    template <typename X, typename Given, typename... Inputs>
     [[nodiscard]] auto
-    operator()(X const & x, Pinned const & p, Inputs const &... inputs) const
+    operator()(X const & x, Given const & p, Inputs const &... inputs) const
     {
         return splitReturned<sizeof...(Inputs)>(m_resolved.evaluateAtState(stateOf(x, p), inputs...));
     }
@@ -2316,9 +2316,9 @@ public:
     /** \returns the whole state assembled from the rest \a x and the given block \a p, at which
      * operator()() evaluates the function
      */
-    template <typename X, typename Pinned>
+    template <typename X, typename Given>
     [[nodiscard]] auto
-    wholeState(X const & x, Pinned const & p) const
+    wholeState(X const & x, Given const & p) const
     {
         return stateOf(x, p);
     }
@@ -2337,9 +2337,9 @@ public:
     /** \returns the value alone of operator()(): a function given writesJacobians() asked for no
      * Jacobian, and any other's Jacobian dropped
      */
-    template <typename X, typename Pinned, typename... Inputs>
+    template <typename X, typename Given, typename... Inputs>
     [[nodiscard]] auto
-    valueAt(X const & x, Pinned const & p, Inputs const &... inputs) const
+    valueAt(X const & x, Given const & p, Inputs const &... inputs) const
     {
         return m_resolved.evaluateValueAtState(stateOf(x, p), inputs...);
     }
@@ -2351,15 +2351,15 @@ public:
      * whose Jacobian and Hessians are in the joint differences of the rest \a x and then each of \a inputs,
      * the given block \a p being held fixed (decisions.md [second-order-methods])
      */
-    template <typename X, typename Pinned, typename... Inputs>
+    template <typename X, typename Given, typename... Inputs>
     [[nodiscard]] auto
-    hessiansAt(X const & x, Pinned const & p, Inputs const &... inputs) const
+    hessiansAt(X const & x, Given const & p, Inputs const &... inputs) const
         requires WritesHessians
     {
         auto written = m_resolved.evaluateHessiansAtState(stateOf(x, p), inputs...);
         using Written = std::remove_cvref_t<decltype(written.jacobian)>;
         constexpr int Whole = Written::ColsAtCompileTime;
-        constexpr int Cols = Whole == Eigen::Dynamic || PinnedD == Eigen::Dynamic ? Eigen::Dynamic : Whole - PinnedD;
+        constexpr int Cols = Whole == Eigen::Dynamic || GivenD == Eigen::Dynamic ? Eigen::Dynamic : Whole - GivenD;
         constexpr int MaxCols = Cols == Eigen::Dynamic ? Written::MaxColsAtCompileTime : Cols;
         Eigen::Index const rest = m_differenceSize - m_differenceRows.size;
         Eigen::Index const inputColumns = written.jacobian.cols() - m_differenceSize;
@@ -2386,14 +2386,14 @@ public:
     /** The function that asks the model's function for its Hessians, hessiansAt(). */
     struct HessiansPart
     {
-        PinnedMeasurement const & pinned;  ///< the measurement
+        BlockGivenMeasurement const & measurement;  ///< the measurement
 
         /** \returns hessiansAt() of \a x, \a p, and \a inputs */
-        template <typename X, typename Pinned, typename... Inputs>
+        template <typename X, typename Given, typename... Inputs>
         [[nodiscard]] auto
-        operator()(X const & x, Pinned const & p, Inputs const &... inputs) const
+        operator()(X const & x, Given const & p, Inputs const &... inputs) const
         {
-            return pinned.hessiansAt(x, p, inputs...);
+            return measurement.hessiansAt(x, p, inputs...);
         }
     };
 
@@ -2415,20 +2415,20 @@ public:
     template <bool Values, bool GivenUncertain = true>
     struct Part
     {
-        PinnedMeasurement const & pinned;  ///< the measurement
+        BlockGivenMeasurement const & measurement;  ///< the measurement
 
         /** \returns the part of operator()() at \a x, \a p, and \a inputs */
-        template <typename X, typename Pinned, typename... Inputs>
+        template <typename X, typename Given, typename... Inputs>
         [[nodiscard]] auto
-        operator()(X const & x, Pinned const & p, Inputs const &... inputs) const
+        operator()(X const & x, Given const & p, Inputs const &... inputs) const
         {
             if constexpr (Values)
             {
-                return pinned.valueAt(x, p, inputs...);
+                return measurement.valueAt(x, p, inputs...);
             }
             else
             {
-                return pinned.template evaluateUncertain<GivenUncertain>(x, p, inputs...);
+                return measurement.template evaluateUncertain<GivenUncertain>(x, p, inputs...);
             }
         }
     };
@@ -2457,9 +2457,9 @@ public:
     /** \returns operator()() with a function given writesJacobians() asked for the Jacobian of the
      * blocks read outside the given block alone, and of those inside it too where \a GivenUncertain
      */
-    template <bool GivenUncertain, typename X, typename Pinned, typename... Inputs>
+    template <bool GivenUncertain, typename X, typename Given, typename... Inputs>
     [[nodiscard]] auto
-    evaluateUncertain(X const & x, Pinned const & p, Inputs const &... inputs) const
+    evaluateUncertain(X const & x, Given const & p, Inputs const &... inputs) const
     {
         using Blocks = InputBlocks<typename ResolvedType::In>;
         auto const wanted =
@@ -2489,20 +2489,20 @@ public:
     }
 
     /** Writes into \a y valueAt() at each of a batch of points by one call of the batched function,
-     * point \a j at the rest <tt>restOf(j)</tt> and the given block <tt>pinnedOf(j)</tt>, its input
+     * point \a j at the rest <tt>restOf(j)</tt> and the given block <tt>givenOf(j)</tt>, its input
      * gathered into \a x, a column per point in the function's input space: the storage the caller
      * gives, so that nothing is allocated (decisions.md [batched-functions], [allocation]).
      */
-    template <typename X, typename Y, typename RestOf, typename PinnedOf>
+    template <typename X, typename Y, typename RestOf, typename GivenOf>
     void
-    valuesOfBatch(X & x, Y && y, RestOf const & restOf, PinnedOf const & pinnedOf) const
+    valuesOfBatch(X & x, Y && y, RestOf const & restOf, GivenOf const & givenOf) const
         requires EvaluatesBatches
     {
         using T = typename std::remove_cvref_t<X>::Scalar;
         m_resolved.template gatherColumnsFromRows<T>(
             x,
             [&](Eigen::Index j) {
-                return stateOf(restOf(j), pinnedOf(j));
+                return stateOf(restOf(j), givenOf(j));
             },
             Eigen::Index{0}
         );
@@ -2514,9 +2514,9 @@ public:
      * \a p, the given block, or \a p itself where it has one column, as a block known exactly does,
      * with column \a j of each of \a inputs
      */
-    template <typename Y, typename Xs, typename Pinned, typename... Inputs>
+    template <typename Y, typename Xs, typename Given, typename... Inputs>
     void
-    evaluateBatch(Y & y, Xs const & xs, Pinned const & p, Inputs const &... inputs) const
+    evaluateBatch(Y & y, Xs const & xs, Given const & p, Inputs const &... inputs) const
         requires EvaluatesBatches
     {
         using T = typename Xs::Scalar;
@@ -2534,7 +2534,7 @@ public:
             state(m_rest) = xs.col(j);
             if constexpr (OneRun)
             {
-                middleRowsOf<PinnedN>(state, m_rows.start, m_rows.size) =
+                middleRowsOf<GivenN>(state, m_rows.start, m_rows.size) =
                     p.col(p.cols() == 1 ? 0 : j).template cast<T>();
             }
             else
@@ -2548,9 +2548,9 @@ public:
 private:
 
     /** \returns the whole state assembled from the rest \a x and the given block \a p */
-    template <typename X, typename Pinned>
+    template <typename X, typename Given>
     [[nodiscard]] auto
-    stateOf(X const & x, Pinned const & p) const
+    stateOf(X const & x, Given const & p) const
     {
         using T = ScalarOf<X>;
         EMRYS_FILTER_ASSERT(x.size() == m_rest.size() && p.size() == m_rows.size && "the blocks do not fit the space");
@@ -2559,7 +2559,7 @@ private:
         state(m_rest) = x;
         if constexpr (OneRun)
         {
-            middleRowsOf<PinnedN>(state, m_rows.start, m_rows.size) = p.template cast<T>();
+            middleRowsOf<GivenN>(state, m_rows.start, m_rows.size) = p.template cast<T>();
         }
         else
         {
@@ -2602,7 +2602,7 @@ private:
         constexpr int Rows = Whole::RowsAtCompileTime;
         constexpr int MaxRows = Whole::MaxRowsAtCompileTime;
         using RestJacobian = MatrixOf<Scalar, Rows, RestD, MaxRows, RestDMax>;
-        using GivenJacobian = MatrixOf<Scalar, Rows, PinnedD, MaxRows, PinnedDMax>;
+        using GivenJacobian = MatrixOf<Scalar, Rows, GivenD, MaxRows, GivenDMax>;
         auto const [rest, given] = [&] {
             if constexpr (OneRun)
             {
@@ -2613,7 +2613,7 @@ private:
                 restColumns.rightCols(after) = whole.rightCols(after);
                 return std::pair{
                     std::move(restColumns),
-                    GivenJacobian{middleColsOf<PinnedD>(whole, m_differenceRows.start, m_differenceRows.size)}
+                    GivenJacobian{middleColsOf<GivenD>(whole, m_differenceRows.start, m_differenceRows.size)}
                 };
             }
             else
@@ -2716,12 +2716,12 @@ given(Space const &, Value const &&, Selection const &) = delete;
 namespace internal
 {
 
-/** update(prior, measurement, pinned) with the model over the rest and the given block already
+/** update(prior, measurement, givenBlock) with the model over the rest and the given block already
  * resolved as \a f, so that a caller updating many Gaussians, each given its own value of the
  * block, as a Rao-Blackwellized filter does, resolves it once; \a value is the given block's value.
  * Where \a given is a GivenEvaluation, a staged update's evaluation of the function at the whole
  * state (evaluateEachForUpdate()), the update linearizes from it rather than calling the function, and
- * where it is a GivenPoints, a staged update's outputs at the update's sigma points (pinnedProblemFor()),
+ * where it is a GivenPoints, a staged update's outputs at the update's sigma points (givenProblemFor()),
  * it takes their moments from them.
  */
 template <
@@ -2737,7 +2737,7 @@ template <
 [[nodiscard]] auto
 updateBranchesWith(
     Prior const & prior,
-    PinnedMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
     Value const & value,
     Given const & given = {}
 )
@@ -2830,9 +2830,9 @@ template <
     typename Value,
     typename Use>
 void
-pinnedProblemFor(
+givenProblemFor(
     Prior const & prior,
-    PinnedMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
     Value const & value,
     std::remove_cvref_t<decltype(f.resolved().space())> const & outputSpace,
     Use const & use
@@ -2843,7 +2843,7 @@ pinnedProblemFor(
     std::apply(
         [&](auto const &... inputs) {
             using Problem = Transform<
-                PinnedMeasurement<StateScalar, Space, P, M, Selection> const,
+                BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const,
                 OutputSpace,
                 std::remove_cvref_t<decltype(marked)>,
                 Value,
@@ -2854,7 +2854,7 @@ pinnedProblemFor(
     );
 }
 
-/** \returns the measurement space that pinnedProblemFor(prior, f, value, outputSpace, use) takes,
+/** \returns the measurement space that givenProblemFor(prior, f, value, outputSpace, use) takes,
  * sized as a transform over \a prior and \a value sizes it (sizedOutputSpace())
  */
 template <
@@ -2866,10 +2866,10 @@ template <
     typename Selection,
     typename Value>
 [[nodiscard]] std::remove_cvref_t<
-    decltype(std::declval<PinnedMeasurement<StateScalar, Space, P, M, Selection> const &>().resolved().space())>
-pinnedOutputSpace(
+    decltype(std::declval<BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const &>().resolved().space())>
+givenOutputSpace(
     Prior const & prior,
-    PinnedMeasurement<StateScalar, Space, P, M, Selection> const & f,
+    BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const & f,
     Value const & value
 )
 {
@@ -2878,7 +2878,7 @@ pinnedOutputSpace(
     return std::apply(
         [&](auto const &... inputs) {
             using Problem = Transform<
-                PinnedMeasurement<StateScalar, Space, P, M, Selection> const,
+                BlockGivenMeasurement<StateScalar, Space, P, M, Selection> const,
                 OutputSpace,
                 std::remove_cvref_t<decltype(marked)>,
                 Value,
@@ -2897,10 +2897,10 @@ inline constexpr bool isGivenBlock = false;
 template <typename Space, typename P, typename Value, typename Selection>
 inline constexpr bool isGivenBlock<GivenBlock<Space, P, Value, Selection>> = true;
 
-/** \returns the repetitions \a pinned gives, or NoSelection where it gives a whole block */
+/** \returns the repetitions \a givenBlock gives, or NoSelection where it gives a whole block */
 template <typename Space, typename P, typename Value, typename Selection>
 [[nodiscard]] Selection
-givenSelection(GivenBlock<Space, P, Value, Selection> const & pinned)
+givenSelection(GivenBlock<Space, P, Value, Selection> const & givenBlock)
 {
     if constexpr (std::is_same_v<Selection, NoSelection>)
     {
@@ -2908,31 +2908,31 @@ givenSelection(GivenBlock<Space, P, Value, Selection> const & pinned)
     }
     else
     {
-        return pinned.selection;
+        return givenBlock.selection;
     }
 }
 
 /** A measurement with a block of the state given, as a step that updates several Gaussians, each
  * given the same value, passes it on (an IMM's modes, given a cell's center): \a F, a
- * PinnedMeasurement or a reference to one, and the block's value.
+ * BlockGivenMeasurement or a reference to one, and the block's value.
  */
 template <typename F, typename Value>
 struct GivenMeasurement
 {
-    F pinned;             ///< the measurement over the rest and the given block, resolved
+    F overRest;           ///< the measurement over the rest and the given block, resolved
     Value const & value;  ///< the given block's value, known or an uncertain input
 };
 
-/** A measurement with a block given, as GivenMeasurement holds one: its \c pinned, a
- * PinnedMeasurement, and its \c value.
+/** A measurement with a block given, as GivenMeasurement holds one: its \c overRest, a
+ * BlockGivenMeasurement, and its \c value.
  */
 template <typename G>
 concept GivenMeasurementLike = requires(G const & given) {
-    given.pinned.resolved();
+    given.overRest.resolved();
     given.value;
 };
 
-/** update(prior, measurement, pinned), with each branch's NIS and log-likelihood computed with
+/** update(prior, measurement, givenBlock), with each branch's NIS and log-likelihood computed with
  * the gain when \a Statistics, for a caller that will read them (decisions.md [innovation-statistics]).
  */
 template <
@@ -2944,25 +2944,25 @@ template <
     typename Value,
     typename Selection>
 [[nodiscard]] auto
-updateBranches(Prior const & prior, M const & measurement, GivenBlock<Space, P, Value, Selection> const & pinned)
+updateBranches(Prior const & prior, M const & measurement, GivenBlock<Space, P, Value, Selection> const & givenBlock)
 {
-    auto const f = PinnedMeasurement<typename Prior::Scalar, Space, P, M, Selection>{
-        pinned.space,
+    auto const f = BlockGivenMeasurement<typename Prior::Scalar, Space, P, M, Selection>{
+        givenBlock.space,
         measurement,
-        givenSelection(pinned)
+        givenSelection(givenBlock)
     };
-    return updateBranchesWith<Statistics>(prior, f, pinned.value);
+    return updateBranchesWith<Statistics>(prior, f, givenBlock.value);
 }
 
 }  // namespace internal
 
 /** \ingroup Models
  * \returns \a prior, a %Gaussian over the rest of a state, conditioned on \a measurement, with
- * the block that \a pinned names given separately: weighted branches over the rest, or the error,
+ * the block that \a givenBlock names given separately: weighted branches over the rest, or the error,
  * as update(prior, measurement) returns them.
  *
  * The measurement's model reads blocks of the whole state by tag path as usual; the given block
- * comes from \a pinned, and the others from \a prior, whose space is the rest of the state in order.
+ * comes from \a givenBlock, and the others from \a prior, whose space is the rest of the state in order.
  * A given value is known exactly, as a grid point or a particle is. A given %Gaussian is an
  * independent uncertain input: its uncertainty widens the predicted measurement, but it is not
  * conditioned on the measurement, so a later update treats it as independent again. This is
@@ -2978,9 +2978,9 @@ updateBranches(Prior const & prior, M const & measurement, GivenBlock<Space, P, 
  */
 template <UncertainInput Prior, Measurement M, typename Space, typename P, typename Value, typename Selection>
 [[nodiscard]] auto
-update(Prior const & prior, M const & measurement, GivenBlock<Space, P, Value, Selection> const & pinned)
+update(Prior const & prior, M const & measurement, GivenBlock<Space, P, Value, Selection> const & givenBlock)
 {
-    return internal::updateBranches<false>(internal::withCovariance(prior), measurement, pinned);
+    return internal::updateBranches<false>(internal::withCovariance(prior), measurement, givenBlock);
 }
 
 }  // namespace Emrys

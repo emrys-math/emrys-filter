@@ -370,8 +370,8 @@ template <typename Scalar, typename Space, typename P, typename One, typename Va
 struct GivenComponent
 {
     // NOLINTBEGIN(clang-analyzer-optin.cplusplus.UninitializedObject): the analyzer reports every
-    // field of pinned uninitialized, its reference members among them, which no constructor can
-    // leave unbound: it loses what PinnedMeasurement's constructor sets.
+    // field of overRest uninitialized, its reference members among them, which no constructor can
+    // leave unbound: it loses what BlockGivenMeasurement's constructor sets.
     /** \a one, resolved against \a whole, the state space, with the block named by \a P, or the
      * repetitions \a selected selects, given as \a given.
      */
@@ -379,22 +379,23 @@ struct GivenComponent
         : measurement{std::move(one)}
         , space{std::move(whole)}
         , selection{std::move(selected)}
-        , pinned{space, measurement, selection}
+        , overRest{space, measurement, selection}
         , value{given}
     {}
 
     // NOLINTEND(clang-analyzer-optin.cplusplus.UninitializedObject)
 
-    /** Not copyable: \a pinned refers to this object's own measurement, space, and selection, and the filter passes
+    /** Not copyable: \a overRest refers to this object's own measurement, space, and selection, and the filter passes
      * the component by reference.
      */
     GivenComponent(GivenComponent const &) = delete;
 
-    One measurement;                                             ///< the measurement with the mode's noise component
-    Space space;                                                 ///< the whole state space
-    Selection selection;                                         ///< the repetitions given
-    PinnedMeasurement<Scalar, Space, P, One, Selection> pinned;  ///< the measurement, over the rest and the given block
-    Value const & value;                                         ///< the given block's value
+    One measurement;      ///< the measurement with the mode's noise component
+    Space space;          ///< the whole state space
+    Selection selection;  ///< the repetitions given
+    BlockGivenMeasurement<Scalar, Space, P, One, Selection>
+        overRest;         ///< the measurement, over the rest and the given block
+    Value const & value;  ///< the given block's value
 };
 
 }  // namespace internal
@@ -513,17 +514,17 @@ public:
     /** The MeasurementUpdate on one mode's %Gaussian of the measurement it is updated by for \a M,
      * with the block named by the path \a P of a state in \a Space given, or the repetitions
      * \a Selection selects of the repeated block it runs through (see update(state, measurement,
-     * pinned, policy)).
+     * givenBlock, policy)).
      */
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
     using GivenMeasuredType = typename decltype(internal::updateBranchesWith<true>(
         std::declval<ComponentType const &>(),
-        std::declval<internal::PinnedMeasurement<Scalar, Space, P, internal::ModeResolved<M>, Selection> const &>(),
+        std::declval<internal::BlockGivenMeasurement<Scalar, Space, P, internal::ModeResolved<M>, Selection> const &>(),
         std::declval<
             typename Moments<typename internal::GivenSpaceOf<Space, P, Selection>::type, Scalar>::VectorType const &>()
     ))::value_type;
 
-    /** What update(state, measurement, pinned, policy) with \a M fills when given a result, as
+    /** What update(state, measurement, givenBlock, policy) with \a M fills when given a result, as
      * ResultType has it.
      */
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
@@ -537,7 +538,7 @@ public:
         Scalar,
         Allocator_>;
 
-    /** What update(state, measurement, pinned, policy) with \a M returns. */
+    /** What update(state, measurement, givenBlock, policy) with \a M returns. */
     template <typename M, typename Space, typename P, typename Selection = internal::NoSelection>
     using GivenUpdateType = std::expected<GivenResultType<M, Space, P, Selection>, NumericError>;
 
@@ -807,7 +808,7 @@ public:
     }
 
     /** As update(state, measurement, policy), but with \a state a hybrid over the rest of a state
-     * and the block that \a pinned names, or the repetitions it selects of a repeated block, given
+     * and the block that \a givenBlock names, or the repetitions it selects of a repeated block, given
      * separately, as given() makes it: each mode's %Gaussian is conditioned as update(prior,
      * measurement, given) conditions one, by the measurement it is updated by. This is the step of
      * a Rao-Blackwellized filter whose points each hold a hybrid (RbPointMassFilter,
@@ -827,12 +828,12 @@ public:
     update(
         StateType & state,
         M const & measurement,
-        GivenBlock<Space, P, Value, Selection> const & pinned,
+        GivenBlock<Space, P, Value, Selection> const & givenBlock,
         Policy const & policy = {}
     )
     {
         auto result = emptyGivenUpdate<M, Space, P, Selection>(get_allocator(), state.size());
-        auto const updated = update(state, measurement, pinned, policy, result);
+        auto const updated = update(state, measurement, givenBlock, policy, result);
         if (!updated)
         {
             return std::unexpected{updated.error()};
@@ -840,9 +841,9 @@ public:
         return result;
     }
 
-    /** As update(state, measurement, pinned, policy), but into \a result, whose storage is reused.
+    /** As update(state, measurement, givenBlock, policy), but into \a result, whose storage is reused.
      *
-     * \returns nothing, or the error update(state, measurement, pinned, policy) would return
+     * \returns nothing, or the error update(state, measurement, givenBlock, policy) would return
      */
     template <
         internal::ModeMeasurement M,
@@ -858,7 +859,7 @@ public:
     update(
         StateType & state,
         M const & measurement,
-        GivenBlock<Space, P, Value, Selection> const & pinned,
+        GivenBlock<Space, P, Value, Selection> const & givenBlock,
         Policy const & policy,
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
@@ -875,19 +876,19 @@ public:
                         return updateMode(
                             internal::GivenComponent<Scalar, Space, P, R, Value, Selection>{
                                 resolved,
-                                pinned.space,
-                                pinned.value,
-                                internal::givenSelection(pinned)
+                                givenBlock.space,
+                                givenBlock.value,
+                                internal::givenSelection(givenBlock)
                             },
                             component
                         );
                     }
                     else
                     {
-                        using Pinned = internal::PinnedMeasurement<Scalar, Space, P, R, Selection>;
-                        auto const f = Pinned{pinned.space, resolved, internal::givenSelection(pinned)};
+                        using Given = internal::BlockGivenMeasurement<Scalar, Space, P, R, Selection>;
+                        auto const f = Given{givenBlock.space, resolved, internal::givenSelection(givenBlock)};
                         return updateMode(
-                            internal::GivenMeasurement<Pinned const &, Value>{f, pinned.value},
+                            internal::GivenMeasurement<Given const &, Value>{f, givenBlock.value},
                             component
                         );
                     }
@@ -896,19 +897,19 @@ public:
         }
         else
         {
-            auto const f = internal::PinnedMeasurement<Scalar, Space, P, M, Selection>{
-                pinned.space,
+            auto const f = internal::BlockGivenMeasurement<Scalar, Space, P, M, Selection>{
+                givenBlock.space,
                 measurement,
-                internal::givenSelection(pinned)
+                internal::givenSelection(givenBlock)
             };
-            return updateGiven(state, f, pinned.value, policy, result);
+            return updateGiven(state, f, givenBlock.value, policy, result);
         }
     }
 
-    /** As update(state, measurement, pinned, policy, result), with the measurement over the rest and
+    /** As update(state, measurement, givenBlock, policy, result), with the measurement over the rest and
      * the given block already resolved as \a f and the block's value \a value: a caller that
      * updates many hybrids, each given its own value, resolves the measurement once. A measurement
-     * that depends on the mode takes update(state, measurement, pinned, policy, result), which
+     * that depends on the mode takes update(state, measurement, givenBlock, policy, result), which
      * resolves each mode's measurement.
      */
     template <
@@ -924,14 +925,14 @@ public:
     [[nodiscard]] std::expected<void, NumericError>
     updateGiven(
         StateType & state,
-        internal::PinnedMeasurement<Scalar, Space, P, M, Selection> const & f,
+        internal::BlockGivenMeasurement<Scalar, Space, P, M, Selection> const & f,
         Value const & value,
         Policy const & policy,
         HybridFilterUpdate<ModeUpdate, Scalar, ResultAllocator> & result
     )
     {
         using Given =
-            internal::GivenMeasurement<internal::PinnedMeasurement<Scalar, Space, P, M, Selection> const &, Value>;
+            internal::GivenMeasurement<internal::BlockGivenMeasurement<Scalar, Space, P, M, Selection> const &, Value>;
         return updateModes(state, policy, result, [&](Eigen::Index, auto const & updateMode) {
             return updateMode(Given{f, value}, Eigen::Index{-1});
         });
@@ -951,7 +952,7 @@ public:
     }
 
     /** \returns an empty GivenResultType with room for \a modes modes, from \a allocator, for
-     * update(state, measurement, pinned, policy, result) to fill
+     * update(state, measurement, givenBlock, policy, result) to fill
      */
     template <internal::ModeMeasurement M, typename Space, typename P, typename Selection = internal::NoSelection>
     [[nodiscard]] GivenResultType<M, Space, P, Selection>

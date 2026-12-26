@@ -1216,7 +1216,7 @@ TEST(Allocation, RbpmFilterStepsWithinItsResource)
     expectRbpmFilterStepsWithinItsResource<PerPointCovariance, true>();
 }
 
-// A point-mass filter whose process model moves the gridded block passes probability between its cells, updates, and
+// A point-mass filter whose process model moves the sampled block passes probability between its cells, updates, and
 // prunes within the grid's resource, allocating nothing after warm-up, with a time step and a fixed one.
 template <bool FixedStep>
 void
