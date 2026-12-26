@@ -18,6 +18,7 @@ A ratio is EmrysFilter's cost divided by the other implementation's: below 1 Emr
 | Hand-coded Eigen | Attitude EKF | 1.22–1.31 |
 | Hand-coded Eigen | Right-invariant EKF on SE(3) | 1.33 |
 | Hand-coded Eigen | Particle filter | 1.01–1.35 (Windows 1.25–1.95) |
+| Hand-coded Eigen | Rao-Blackwellized particle filter, one covariance | 0.85–1.10 (Windows 0.92–1.56) |
 | Hand-coded Eigen, on Cortex-M at `-O3` | Ranging EKF | 0.76–0.93 |
 | Hand-coded Eigen, on Cortex-M at `-Os` | Ranging EKF | 1.63–3.14 |
 | mherb/kalman | Ranging EKF | 0.14–0.72 |
@@ -31,6 +32,8 @@ A ratio is EmrysFilter's cost divided by the other implementation's: below 1 Emr
 | sfwa/ukf \* | Attitude UKF | 1.15 |
 | kalmanif | Right-invariant EKF on SE(3) | 1.00 |
 | pf | Particle filter, resampled at every step | 0.90–0.98 |
+| pf | Rao-Blackwellized particle filter, one covariance per particle | 0.18–0.59 |
+| pf | Rao-Blackwellized particle filter, one covariance, which pf has no form for | 0.05–0.39 |
 
 | Overhead | Time per step |
 |---|---|
@@ -38,17 +41,20 @@ A ratio is EmrysFilter's cost divided by the other implementation's: below 1 Emr
 | Attitude EKF | 1.68–1.70 |
 | Right-invariant EKF on SE(3) | 1.85 |
 | Particle filter | 1.01–1.35 |
+| Rao-Blackwellized particle filter, one covariance | 1.09–1.23 |
+| Rao-Blackwellized particle filter, one covariance per particle | 1.22–1.43 |
 
-A range covers every case of its row, over the three sizes of the ranging problem and, unless the row says otherwise, `double` and `float`. The rows without a processor are with Clang on Linux; the Cortex-M rows are cycles per step in `float` on two boards. The particle filter is in both tables because one hand-written filter serves as both: it has no factorization to write two ways.
+A range covers every case of its row, over the three sizes of the ranging problem and, unless the row says otherwise, `double` and `float`; the Rao-Blackwellized filter runs at the two sizes in space, in `double`. The rows without a processor are with Clang on Linux; the Cortex-M rows are cycles per step in `float` on two boards. The particle filter is in both tables because one hand-written filter serves as both: it has no factorization to write two ways.
 
-- **Hand-coded Eigen.** On the ranging problem EmrysFilter's EKF takes less time than the EKF a careful user of Eigen writes, but with autodiff Jacobians in `float` at the smallest size. On the attitude problem and on SE(3) it takes more.
-- **Other libraries.** On the ranging problem EmrysFilter's step takes less time than that of each library measured, at every size, with Clang; [with MSVC](#with-msvc) the smallest size differs, and the particle filter takes as long as pf's or up to an eighth longer. The gap to the EKFs is smallest at 2D with 2 anchors, where EmrysFilter's EKF and TinyEKF's take about as long, and the gap to pf's particle filter is small at every size. On the attitude UKF it takes more time than sfwa/ukf, whose UKF does less work, and on SE(3) as long as kalmanif.
+- **Hand-coded Eigen.** On the ranging problem EmrysFilter's EKF takes less time than the EKF a careful user of Eigen writes, but with autodiff Jacobians in `float` at the smallest size. On the attitude problem and on SE(3) it takes more. Its Rao-Blackwellized particle filter takes less with 24 anchors, or as long built with MSVC, and more with 6.
+- **Other libraries.** On the ranging problem EmrysFilter's step takes less time than that of each library measured, at every size, with Clang; [with MSVC](#with-msvc) the smallest size differs, and the particle filter takes as long as pf's or up to an eighth longer. The gap to the EKFs is smallest at 2D with 2 anchors, where EmrysFilter's EKF and TinyEKF's take about as long, and the gap to pf's particle filter is small at every size. Its Rao-Blackwellized filter takes less than 0.6 of pf's time, and far less where one covariance serves every particle. On the attitude UKF it takes more time than sfwa/ukf, whose UKF does less work, and on SE(3) as long as kalmanif.
 - **Microcontrollers.** The optimization level decides. At `-O3` EmrysFilter's EKF takes fewer cycles than hand-coded Eigen's and TinyEKF's at every size, on both boards; at `-Os` it takes more than either. Its U-D EKF takes more cycles than KFCore's at `-Os`, and at `-O3` with 24 anchors.
 - **Compile time.** A benchmark's program compiles in 1.4–2.1 times the time of the same program in hand-coded Eigen.
 
 ## The problems
 
 - **Ranging.** A receiver moving at nearly constant velocity measures its range to fixed anchors, all with the same noise. The state is position and velocity, and each step is one propagation and one update by every range. It runs at three sizes: 2D with 2 anchors (a state of 4), 3D with 6, and 3D with 24 (a state of 6). A column such as "3D, 6" is a case in space with 6 anchors.
+- **Ranging with a receiver clock.** The same receiver and anchors in space, with every range too long by the offset of the receiver's clock, which drifts. It is the Rao-Blackwellized particle filter's problem: the particles sample position and velocity (6), and a Kalman filter keeps the clock's offset and drift (2).
 - **Attitude.** A unit quaternion and a gyroscope bias, propagated by a 100 Hz gyroscope and updated by gravity and a magnetic field.
 - **Right-invariant EKF on SE(3).** A pose propagated by a measured twist and updated by sightings of four landmarks in the body's frame, as the right-invariant EKF of Barrau and Bonnabel (2017) does it.
 
@@ -121,6 +127,33 @@ The bootstrap particle filter on the ranging problem, with systematic resampling
 | Instructions, batched likelihood | 1.05 | 1.01 | 1.22 |
 
 The batched likelihood at 24 anchors costs the most, and most of all from 100,000 particles up ([#189](https://github.com/emrys-math/emrys-filter/issues/189)). On Linux most of each side's step is libstdc++'s `std::normal_distribution`, whose uniform draws take a `long double` logarithm at every call, so the Linux ratios say less about the library than the Windows ones. Instructions are counted at 1,000 particles.
+
+### Rao-Blackwellized particle filter
+
+The ranging problem with a receiver clock that is wrong, as in satellite navigation: every range is too long by the clock's offset, which drifts. The particles sample the receiver's position and velocity, and a Kalman filter for each particle keeps the clock's offset and drift. Every filter resamples systematically at every step, as pf does, and all of them, seeded alike, hold the same particles, clocks, covariances, and weights to 1e-9.
+
+On this problem every particle's Kalman filter has the same covariance, because the clock's model and the ranges' Jacobian in the clock don't depend on the particle. So one covariance for all the particles is exact here (`SharedCovariance`), and hand-coded Eigen keeps one, as anyone writing this filter would. Where the model or the Jacobian depends on the particle, each needs its own covariance (`PerPointCovariance`), and the rows with one per particle are the ones to read. Each range covers 1,000, 10,000, 100,000, and 1,000,000 particles.
+
+| Time per particle and step, one covariance | Linux | Windows, Clang | Windows, MSVC |
+|---|---|---|---|
+| 3D, 6 | 1.08–1.10 | 1.47–1.56 | 1.50–1.54 |
+| 3D, 24 | 0.85–0.88 | 0.92–0.96 | 1.00–1.05 |
+
+| Per particle and step, 3D, 6 | Linux | Windows, Clang | Windows, MSVC | Instructions |
+|---|---|---|---|---|
+| EmrysFilter, one covariance | 259–274 ns | 113–124 ns | 132–139 ns | 1,665 |
+| Hand-coded Eigen, one covariance | 240–249 ns | 77–80 ns | 87–91 ns | 1,464 |
+| EmrysFilter, one per particle | 383–415 ns | 220–242 ns | 288–308 ns | 3,283 |
+| pf, one per particle | 682–711 ns | 517–536 ns | 681–701 ns | 11,615 |
+
+| Per particle and step, 3D, 24 | Linux | Windows, Clang | Windows, MSVC | Instructions |
+|---|---|---|---|---|
+| EmrysFilter, one covariance | 343–362 ns | 199–208 ns | 231–240 ns | 3,794 |
+| Hand-coded Eigen, one covariance | 401–412 ns | 215–218 ns | 229–232 ns | 3,402 |
+| EmrysFilter, one per particle | 1,187–1,231 ns | 1,374–1,407 ns | 1,878–1,922 ns | 22,755 |
+| pf, one per particle | 6,436–6,540 ns | 8,158–8,180 ns | 9,633–9,672 ns | 172,547 |
+
+pf's rows are compared [below](#other-libraries). The normal draws weigh on the Linux ratios here as they do for the [particle filter](#particle-filter), most with 6 anchors and one covariance. Instructions are counted at 1,000 particles.
 
 ## Other libraries
 
@@ -204,6 +237,17 @@ The attitude UKF is EmrysFilter's `KalmanFilter` with `Unscented` over a `UnitQu
 
 On Linux most of each side's step is the normal draws, as it is against hand-coded Eigen. Instructions are counted at 1,000 particles.
 
+**Against pf's Rao-Blackwellized filter**, `rbpf_kalman`, the problem is the one of [hand-coded Eigen's](#rao-blackwellized-particle-filter), in `double`. pf keeps a Kalman filter with a covariance of its own for every particle and has no form with one for all, so the row with one covariance per particle compares the same work, and the row with one covariance gives what a user of EmrysFilter runs on this problem.
+
+| Time per particle and step, against pf | Linux | Windows, Clang | Windows, MSVC |
+|---|---|---|---|
+| One covariance per particle, 3D, 6 | 0.56–0.59 | 0.43–0.45 | 0.42–0.44 |
+| One covariance per particle, 3D, 24 | 0.18–0.19 | 0.17 | 0.19–0.20 |
+| One covariance, 3D, 6 | 0.38–0.39 | 0.22–0.23 | 0.19–0.20 |
+| One covariance, 3D, 24 | 0.05–0.06 | 0.02–0.03 | 0.02 |
+
+pf's Kalman filter does not compile for more than one measurement at a time, so the pair supplies its update with one type corrected and every operation as pf has it ([#216](https://github.com/emrys-math/emrys-filter/issues/216)).
+
 **Against OpenCV's `cv::KalmanFilter`** EmrysFilter's EKF takes 2 to 5% of OpenCV's time at every size and in either scalar, which is the cost of OpenCV's matrices sized at run time and of its singular value decomposition at each update. OpenCV's rows are left out of the tables, and of the summary.
 
 ## Overhead
@@ -233,6 +277,17 @@ The fastest code differs from one compiler to another. The best case here is wri
 | Right-invariant EKF on SE(3) | 488 ns | 904 ns | 1.85 | 1.78 |
 
 The particle filter's best case is its hand-coded Eigen, whose Linux ratios [above](#particle-filter) are its overhead.
+
+The Rao-Blackwellized particle filter, on the [ranging problem with a receiver clock](#rao-blackwellized-particle-filter), has a best case for each of its two forms:
+
+| Rao-Blackwellized particle filter | 3D, 6 | 3D, 24 |
+|---|---|---|
+| One covariance, time | 1.20–1.23 | 1.09–1.13 |
+| One covariance per particle, time | 1.36–1.43 | 1.22–1.26 |
+| One covariance, instructions | 1.18 | 1.35 |
+| One covariance per particle, instructions | 1.45 | 1.34 |
+
+The best cases against each other give what a covariance per particle costs in itself, where one would do: 1.30–1.32 times the time with 6 anchors and 3.05–3.09 with 24.
 
 At 2D with 2 anchors in `double` with analytic Jacobians, the best case takes 179 instructions and 31 ns, and the library 437 and 42 ns. The library's fixed cost per step decides the ratio there, and the arithmetic, which both sides do alike, decides it at 3D with 24. On SE(3) the best case forms each sighting's residual in the frame where its Jacobian is constant, and the library does not yet ([#191](https://github.com/emrys-math/emrys-filter/issues/191)).
 
@@ -338,9 +393,9 @@ Every pair but OpenCV's also builds with MSVC 19.52 (the `msvc-bench` preset, `/
 | Ranging EKF, `float`, analytic | 1.03 | 0.77 | 0.51 |
 | Ranging EKF, `float`, autodiff | 1.15 | 0.85 | 0.63 |
 
-The attitude EKF takes 1.15 times hand-coded Eigen's time with analytic Jacobians and 1.15 with autodiff, and the right-invariant EKF 1.22 times. The particle filter's ratios are [above](#particle-filter).
+The attitude EKF takes 1.15 times hand-coded Eigen's time with analytic Jacobians and 1.15 with autodiff, and the right-invariant EKF 1.22 times. The particle filter's ratios are [above](#particle-filter), and so are the [Rao-Blackwellized filter's](#rao-blackwellized-particle-filter).
 
-MSVC's steps are longer than Clang's on the same machine: EmrysFilter's at 2D with 2 anchors takes 94 ns against 43, in `double` with analytic Jacobians. Against the other libraries built by MSVC, EmrysFilter's EKF takes 1.30 times mherb/kalman's time at 2D with 2 anchors in `double` and 1.57 in `float`, and its UKF 1.05 and 1.31 times; at the other sizes, in the square-root forms, and against TinyEKF (0.22–0.84) and KFCore (0.62–0.75), EmrysFilter takes less. Its attitude UKF takes 1.16 times sfwa/ukf's, and its right-invariant EKF 0.74 times kalmanif's. Its particle filter takes 1.00–1.12 times pf's time.
+MSVC's steps are longer than Clang's on the same machine: EmrysFilter's at 2D with 2 anchors takes 94 ns against 43, in `double` with analytic Jacobians. Against the other libraries built by MSVC, EmrysFilter's EKF takes 1.30 times mherb/kalman's time at 2D with 2 anchors in `double` and 1.57 in `float`, and its UKF 1.05 and 1.31 times; at the other sizes, in the square-root forms, and against TinyEKF (0.22–0.84) and KFCore (0.62–0.75), EmrysFilter takes less. Its attitude UKF takes 1.16 times sfwa/ukf's, and its right-invariant EKF 0.74 times kalmanif's. Its particle filter takes 1.00–1.12 times pf's time, and its Rao-Blackwellized filter less than half of it.
 
 ## The marked pairs
 
@@ -370,11 +425,12 @@ The findings below about a changed copy of a library, and about filters without 
 - **sfwa/ukf** (`da20332`, 2026-12-09) is paired on the attitude problem with EmrysFilter's UKF in its chart, the Gibbs vector, and with its parameters. Its update does not carry the covariance to the moved mean, as EmrysFilter's does, so the pair is marked, and its step does that much less work; carried by sfwa/ukf's own reset Jacobian, its covariance after an update is EmrysFilter's to rounding (`sfwa_agreement.cpp`). At the run's end its estimate is 0.009 of EmrysFilter's standard deviation from EmrysFilter's in the attitude and 0.012 in the bias.
 - **kalmanif** (`9a97a82`, 2023-04-13), over manif (`65166b3`, 2025-11-01), is paired on the invariant filter's problem and agrees to rounding, so it is not marked. Its README says: "kalmanif is very much a work in progress. As such, do not expect it to work out of the box, nor support your application. Do expect its API to change." Its own system model adds the noise before the step, so its side of the pair is a system model of the user's own with the problem's noise after it.
 - **KFCore** (`e57d028`) has its U-D filter built as C, in `float`; the pair agrees, so it is not marked.
-- **pf** (`a19f769`, 2026-10-14), with Boost.Math 1.93.0, which its resamplers include, agrees particle by particle, so it is not marked.
+- **pf** (`a19f769`, 2026-10-14), with Boost.Math 1.93.0, which its resamplers include, agrees particle by particle, so it is not marked. In its Rao-Blackwellized filter the pair corrects one type, without which the update of several measurements does not compile.
 
 ## Not measured yet
 
 - The particle filter's scaling with threads under `std::execution::par`.
+- The compile time of the Rao-Blackwellized particle filter's program.
 - The price of each option (update form, Gaussian form, sigma points) relative to the plain EKF.
 - The accuracy of each form of the Gaussian in `float` as the measurement grows more precise than the prior, which `emrys_filter_kfcore_benchmark` prints after its times and this page does not give yet.
 
@@ -384,7 +440,7 @@ The findings below about a changed copy of a library, and about filters without 
 cmake --workflow --preset clang-bench   # or gcc-bench, msvc-bench
 ```
 
-This builds the runners in Release and runs them; each prints its table. The runner against pf needs `-DEMRYS_FILTER_BENCHMARK_PF=ON` at configuration, since it fetches Boost.Math, a large archive. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. Every number on this page is at the compiler's default inlining limits. With Clang, adding `-mllvm -inline-threshold=3000` to those flags inlines the library's larger step functions as well, which lowers EmrysFilter's counts and times far more than those of the filters written by hand ([installing](install.md) says why). To count instructions, on Linux:
+This builds the runners in Release and runs them; each prints its table. The runner against pf's bootstrap filter, and pf's rows in the Rao-Blackwellized filters' runner, need `-DEMRYS_FILTER_BENCHMARK_PF=ON` at configuration, since it fetches Boost.Math, a large archive. The Linux numbers below add `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` at configuration. Every number on this page is at the compiler's default inlining limits. With Clang, adding `-mllvm -inline-threshold=3000` to those flags inlines the library's larger step functions as well, which lowers EmrysFilter's counts and times far more than those of the filters written by hand ([installing](install.md) says why). To count instructions, on Linux:
 
 ```sh
 valgrind --tool=callgrind --toggle-collect='*runSteps*' \
@@ -399,9 +455,9 @@ The Cortex-M programs are a project of their own, [benchmarks/cortex_m/](../benc
 - **Instructions:** Clang 21.1.8 with `-march=x86-64-v3`, Callgrind under Ubuntu 26.04 in WSL2.
 - **Time on Linux:** Intel Core i9-13900F, Ubuntu 26.04 under WSL2 with Clang 21.1.8 and `-march=x86-64-v3`, pinned to one CPU by `taskset` at normal priority.
 - **Time on Windows:** the same machine, Windows 11 with Clang 22.1.8 and no `-march`, and with MSVC 19.52, at high priority on one CPU, a performance core.
-- **Each time** is the median of three runs, and each run the median of 2,000 batches of steps, but for the particle filter at 100,000 particles, of 500 batches, and at 1,000,000, one run of 100, or the median of three against pf with Clang on Windows, where the first run was disturbed.
+- **Each time** is the median of three runs, and each run the median of 2,000 batches of steps, but for the particle filter at 100,000 particles, of 500 batches, and at 1,000,000, one run of 100, or the median of three against pf with Clang on Windows, where the first run was disturbed. The Rao-Blackwellized filter's runs are the median of 1,000 batches at 1,000 particles, 200 at 10,000, and 30 at 100,000, and at 1,000,000 one run of 5.
 - **Footprint:** the Arm GNU toolchain 14.2.1, MinSizeRel, and QEMU 10.2.1.
 - **Cycles on Cortex-M:** a NUCLEO-F446RE and a NUCLEO-F767ZI with ST-LINK firmware V2J49M36, the Arm GNU toolchain 15.3.Rel2 (GCC 15.3.1) under Windows 11, and OpenOCD 0.12.0.
 - **Compile time:** the same machine, Windows 11 with Clang 22.1.8 and MSVC 19.52, on the performance cores, and GCC 15.2 under Ubuntu 26.04 in WSL2.
 
-Every number was measured at `47fcf64f` on 2026-12-24, but for those against pf, measured on 2026-12-25 at `0337139b` for 1,000 and 10,000 particles and at `a6c67f59` for more, and the findings that [The marked pairs](#the-marked-pairs) dates.
+Every number was measured at `47fcf64f` on 2026-12-24, but for those against pf, measured on 2026-12-25 at `0337139b` for 1,000 and 10,000 particles and at `a6c67f59` for more, those of the Rao-Blackwellized particle filter, measured on 2026-12-26 with the library at `ce26fa90`, and the findings that [The marked pairs](#the-marked-pairs) dates.

@@ -3,8 +3,8 @@
 // Support shared by the benchmark runners, so that a new problem writes only its scenario and its
 // implementations: the command line, the compiler line, a way to keep a measured function out
 // of line so that Callgrind can attribute instructions to it by name, the summary statistics of a
-// set of timed samples, the replay of a filter over a simulated run, the pair driver that times
-// two implementations of one problem against each other, interleaved, and the table's columns. The
+// set of timed samples, the replay of a filter over a simulated run, the driver that times two
+// implementations of one problem, or more, against each other, interleaved, and the table's columns. The
 // second of a pair, the reference, is the plain-Eigen implementation or another library's.
 //
 // A runner checks that its two implementations agree before it times them, in its own terms, since
@@ -12,6 +12,7 @@
 // particle for a pair of particle filters driven by the same draws.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -224,33 +225,27 @@ private:
     std::size_t m_next = 0;          ///< the next step of the run
 };
 
-/// The timings of the two implementations of one case, in nanoseconds per step.
-struct PairTiming
-{
-    Summary emrys;      ///< the EmrysFilter implementation's
-    Summary reference;  ///< the reference implementation's: plain Eigen, or another library
-};
-
-/// Times \a emrys against \a reference, two replays of the same run: batches of steps, alternating
-/// between the two filters so that drift in the machine's clock speed falls on both alike, with
-/// `options.samples` batches of each. A batch is long enough that the clock's resolution and the
-/// cost of reading it are under 1% of it.
-template <typename EmrysReplay, typename ReferenceReplay>
-[[nodiscard]] PairTiming
-timePair(Options const & options, EmrysReplay & emrys, ReferenceReplay & reference)
+/// Times \a replays, two or more replays of the same run by different filters: batches of steps, the filters taken in
+/// turn so that drift in the machine's clock speed falls on all alike, with `options.samples` batches of each. A batch
+/// is long enough that the clock's resolution and the cost of reading it are under 1% of it. Returns a summary for each
+/// filter, in the order given, in nanoseconds per step.
+template <typename First, typename... Rest>
+[[nodiscard]] std::array<Summary, 1 + sizeof...(Rest)>
+timeAll(Options const & options, First & first, Rest &... rest)
 {
     /// The shortest batch worth timing, in nanoseconds.
     constexpr double TargetBatchNanoseconds = 20'000.0;
+    constexpr std::size_t Count = 1 + sizeof...(Rest);
 
-    // Double the batch until the faster filter's quickest of a few batches is long enough, so that
-    // every batch of either is, even where the clock ticks only every microsecond.
+    // Double the batch until the fastest filter's quickest of a few batches is long enough, so that
+    // every batch of any is, even where the clock ticks only every microsecond.
     std::size_t batch = 1;
-    while (batch < emrys.length() / 2)
+    while (batch < first.length() / 2)
     {
         double quickest = std::numeric_limits<double>::infinity();
         for (int i = 0; i < 5; ++i)
         {
-            quickest = std::min({quickest, emrys.timeSteps(batch), reference.timeSteps(batch)});
+            quickest = std::min({quickest, first.timeSteps(batch), rest.timeSteps(batch)...});
         }
         if (quickest * static_cast<double>(batch) >= TargetBatchNanoseconds)
         {
@@ -260,28 +255,58 @@ timePair(Options const & options, EmrysReplay & emrys, ReferenceReplay & referen
     }
     for (int i = 0; i < options.samples / 10; ++i)
     {
-        consume(emrys.timeSteps(batch) + reference.timeSteps(batch));
+        consume((first.timeSteps(batch) + ... + rest.timeSteps(batch)));
     }
 
-    auto emrysSamples = std::vector<double>{};
-    auto referenceSamples = std::vector<double>{};
-    emrysSamples.reserve(static_cast<std::size_t>(options.samples));
-    referenceSamples.reserve(static_cast<std::size_t>(options.samples));
-    for (int s = 0; s < options.samples; ++s)
+    auto samples = std::array<std::vector<double>, Count>{};
+    for (auto & each : samples)
     {
-        // Alternate which goes first, so that neither always follows the other's cache footprint.
-        if (s % 2 == 0)
+        each.reserve(static_cast<std::size_t>(options.samples));
+    }
+    auto const timeOne = [&](std::size_t which) {
+        std::size_t index = 0;
+        auto const timeIf = [&](auto & replay) {
+            if (index == which)
+            {
+                samples[index].push_back(replay.timeSteps(batch));
+            }
+            ++index;
+        };
+        timeIf(first);
+        (timeIf(rest), ...);
+    };
+    for (std::size_t s = 0; s < static_cast<std::size_t>(options.samples); ++s)
+    {
+        // Each round starts one filter later and runs the other way from the last, so that no filter always follows
+        // the same other's cache footprint. Of two, each goes first equally often.
+        for (std::size_t turn = 0; turn < Count; ++turn)
         {
-            emrysSamples.push_back(emrys.timeSteps(batch));
-            referenceSamples.push_back(reference.timeSteps(batch));
-        }
-        else
-        {
-            referenceSamples.push_back(reference.timeSteps(batch));
-            emrysSamples.push_back(emrys.timeSteps(batch));
+            std::size_t const position = s % 2 == 0 ? turn : Count - 1 - turn;
+            timeOne((position + s / 2) % Count);
         }
     }
-    return PairTiming{summarize(emrysSamples), summarize(referenceSamples)};
+    auto result = std::array<Summary, Count>{};
+    for (std::size_t i = 0; i < Count; ++i)
+    {
+        result[i] = summarize(std::move(samples[i]));
+    }
+    return result;
+}
+
+/// The timings of the two implementations of one case, in nanoseconds per step.
+struct PairTiming
+{
+    Summary emrys;      ///< the EmrysFilter implementation's
+    Summary reference;  ///< the reference implementation's: plain Eigen, or another library
+};
+
+/// Times \a emrys against \a reference, two replays of the same run, as timeAll() does.
+template <typename EmrysReplay, typename ReferenceReplay>
+[[nodiscard]] PairTiming
+timePair(Options const & options, EmrysReplay & emrys, ReferenceReplay & reference)
+{
+    auto const summaries = timeAll(options, emrys, reference);
+    return PairTiming{summaries[0], summaries[1]};
 }
 
 /// Prints the column headings of a table whose first column, \a labelWidth wide, is headed

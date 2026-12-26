@@ -116,13 +116,13 @@ if(EMRYS_FILTER_BENCHMARK_KALMANIF)
   target_link_libraries(emrys_filter_kalmanif INTERFACE Eigen3::Eigen)
 endif()
 
-# pf, a particle filter library on Eigen, another implementation of the particle problem's bootstrap filter
-# (docs/design/benchmarks.md, section 3). It is fetched at a pinned commit, for the benchmarks alone, like mherb/kalman,
+# pf, a particle filter library on Eigen, another implementation of the bootstrap and the
+# Rao-Blackwellized particle filters (docs/design/benchmarks.md, section 3). It is fetched at a pinned commit, for the benchmarks alone, like mherb/kalman,
 # and only its headers are used, as system includes: its own CMakeLists.txt asks for Eigen 3.3 and links Catch2 to
 # whatever uses it. Its resamplers include Boost.Math, whose archive at a release is fetched too and used without the
 # rest of Boost, as BOOST_MATH_STANDALONE allows. That archive is tens of megabytes for one function that the filter
 # never calls, so the option is off by default.
-option(EMRYS_FILTER_BENCHMARK_PF "Build the particle benchmark against pf, which is fetched with Boost.Math" OFF)
+option(EMRYS_FILTER_BENCHMARK_PF "Build the particle benchmarks against pf, which is fetched with Boost.Math" OFF)
 if(EMRYS_FILTER_BENCHMARK_PF)
   FetchContent_Declare(boost_math
     URL https://github.com/boostorg/math/archive/refs/tags/boost-1.93.0.tar.gz
@@ -170,6 +170,8 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs_1)
     ranging/allocation_large.cpp
     particles/agreement.cpp
     particles/allocation.cpp
+    rao_blackwellized/agreement.cpp
+    rao_blackwellized/allocation.cpp
     attitude/agreement.cpp
     attitude/allocation.cpp
     invariant/agreement.cpp
@@ -241,6 +243,8 @@ if(EMRYS_FILTER_BUILD_TESTS AND EMRYS_FILTER_TEST_SHARD_programs_1)
     target_sources(emrys_filter_benchmark_tests PRIVATE
       particles/pf_agreement.cpp
       particles/pf_allocation.cpp
+      rao_blackwellized/pf_agreement.cpp
+      rao_blackwellized/pf_allocation.cpp
     )
     target_link_libraries(emrys_filter_benchmark_tests PRIVATE emrys_filter_pf)
   endif()
@@ -258,7 +262,7 @@ endif()
 
 if(EMRYS_FILTER_BUILD_BENCHMARKS)
   # One runner per problem, each timing its EmrysFilter implementation against its plain-Eigen one.
-  foreach(problem ranging attitude invariant particles)
+  foreach(problem ranging attitude invariant particles rao_blackwellized)
     add_executable(emrys_filter_${problem}_benchmark
       ${problem}/benchmark.cpp
     )
@@ -271,6 +275,7 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     COMMAND emrys_filter_attitude_benchmark
     COMMAND emrys_filter_invariant_benchmark
     COMMAND emrys_filter_particles_benchmark
+    COMMAND emrys_filter_rao_blackwellized_benchmark
   )
   # The ranging filters against mherb/kalman's, each filter kind's cases in each scalar in a
   # translation unit of their own (ranging/mherb_benchmark.h says why).
@@ -320,8 +325,11 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
     target_compile_options(emrys_filter_kalmanif_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
     list(APPEND benchmark_commands COMMAND emrys_filter_kalmanif_benchmark)
   endif()
-  # The bootstrap particle filter against pf's, whose arrays on the stack take 80 MB at a million particles.
+  # The particle filters against pf's: the Rao-Blackwellized runner times pf's filter beside the others, and the
+  # bootstrap filter has a runner of its own, for pf's, whose arrays on the stack take 80 MB at a million particles.
   if(EMRYS_FILTER_BENCHMARK_PF)
+    target_link_libraries(emrys_filter_rao_blackwellized_benchmark PRIVATE emrys_filter_pf)
+    target_compile_definitions(emrys_filter_rao_blackwellized_benchmark PRIVATE EMRYS_BENCHMARK_PF)
     add_executable(emrys_filter_pf_benchmark particles/pf_benchmark.cpp)
     target_link_libraries(emrys_filter_pf_benchmark PRIVATE EmrysFilter::EmrysFilter emrys_filter_pf)
     target_compile_options(emrys_filter_pf_benchmark PRIVATE ${EMRYS_FILTER_WARNINGS})
@@ -395,6 +403,15 @@ if(EMRYS_FILTER_BUILD_BENCHMARKS)
       COMPILE_COST_EMRYS=1 COMPILE_COST_KIND=${kind}
     )
   endforeach()
+
+  # The Rao-Blackwellized filter, with one covariance for all particles on both sides.
+  emrys_filter_compile_cost_unit(emrys_filter_compile_cost_rao_blackwellized_eigen
+    rao_blackwellized/compile_cost.cpp "Rao-Blackwellized, hand-coded Eigen" "" COMPILE_COST_EMRYS=0
+  )
+  emrys_filter_compile_cost_unit(emrys_filter_compile_cost_rao_blackwellized_emrys
+    rao_blackwellized/compile_cost.cpp "Rao-Blackwellized, EmrysFilter"
+    emrys_filter_compile_cost_rao_blackwellized_eigen COMPILE_COST_EMRYS=1
+  )
 
   set(reference)
   foreach(header IN ITEMS Eigen/Dense EmrysFilter/Core.h EmrysFilter/Spaces.h EmrysFilter/Distributions.h
