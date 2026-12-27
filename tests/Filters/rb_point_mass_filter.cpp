@@ -248,6 +248,7 @@ TEST(RbPointMassFilter, ConsidersABlockOfTheRest)
     expectConsiderMatchesKalmanFiltersPerCell<SharedCovariance>(Emrys::updates::standard());
     expectConsiderMatchesKalmanFiltersPerCell<SharedCovariance>(Emrys::updates::symmetric());
     expectConsiderMatchesKalmanFiltersPerCell<SharedCovariance>(Emrys::updates::joseph());
+    expectConsiderMatchesKalmanFiltersPerCell<SharedCovariance>(Emrys::updates::carlson());
 }
 
 template <typename Covariance>

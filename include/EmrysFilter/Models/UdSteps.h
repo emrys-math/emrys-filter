@@ -429,7 +429,6 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(internal::checkNoiseFixedForForm<M>());
-    static_assert(internal::checkNotCarlson<typename M::FormType>());
     static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
@@ -557,7 +556,6 @@ updateInPlaceGiven(
 {
     using R = std::remove_cvref_t<decltype(f.resolved())>;
     checkGivenUpdateOfForm<M, R, P>();
-    static_assert(internal::checkNotCarlson<typename M::FormType>());
     auto const considered = consideredRows(f.resolved(), rest.space());
     return withValue(
         linearizeGivenBlock<Scalar>(givenBlockPrior<typename R::Method>(rest), f, value),
@@ -591,7 +589,6 @@ sharedFormUpdate(
     Update const &
 )
 {
-    static_assert(internal::checkNotCarlson<Update>());
     using Form = UdGaussianParams<Space, Scalar>;
     using Result = SharedFormUpdate<Form, MeasurementSpace>;
     using InnovationMatrix = typename Result::InnovationMatrix;

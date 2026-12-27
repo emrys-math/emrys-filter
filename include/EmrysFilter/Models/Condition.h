@@ -3,8 +3,8 @@
 /** \file
  * The Kalman conditioning of a marked input on an observation of a transform's output (decisions.md
  * [covariance-update-forms], [innovation-cholesky], [linearization-forms]): condition() with the
- * updates::Standard, updates::Symmetric, and updates::Joseph covariance forms, updates::Carlson, which the
- * square-root form alone takes, and the CovarianceUpdate concept, its result Conditioned, and
+ * updates::Standard, updates::Symmetric, and updates::Joseph covariance forms, updates::Carlson, which changes the
+ * square-root form alone, and the CovarianceUpdate concept, its result Conditioned, and
  * statisticalLinearization() of a result in its marked input. It reads only what Linearization.h defines, so an update
  * needs none of the transform's machinery. Read Methods.h next.
  */
@@ -155,6 +155,10 @@ joseph()
  * that is not diagonal is made so by its factors \f$ U D U^T \f$ first, as the U-D form's update makes it, so it must
  * be positive semidefinite, and a singular one must have its zero pivots exact.
  *
+ * It changes the update of the square-root form alone. A %Gaussian in another form updates as it does when the
+ * measurement chooses no form: the covariance form by updates::Standard, and the U-D and information forms by their
+ * only update.
+ *
  * The update of \ref Carlson1973 "Carlson (1973)", as given in \ref Thornton1976 "Thornton (1976)", Section 2.4.
  *
  * \sa Standard, SqrtKalmanFilter
@@ -222,21 +226,12 @@ struct StatisticalLinearization
 namespace internal
 {
 
-/** \returns true, when it compiles: a form of the %Gaussian other than the square-root form refuses updates::Carlson as
- * the covariance update \a Form, which updates a root it does not hold (decisions.md [covariance-update-forms])
+/** The covariance update form by which the covariance form of a %Gaussian updates when a measurement chooses \a Form:
+ * updates::Standard for updates::Carlson, which updates a root that the covariance form does not hold, and \a Form
+ * otherwise (decisions.md [covariance-update-forms]).
  */
 template <typename Form>
-[[nodiscard]] consteval bool
-checkNotCarlson()
-{
-    static_assert(
-        !std::is_same_v<Form, updates::Carlson>,
-        "updates::carlson() is the square-root form's (decisions.md [covariance-update-forms]): filter in a "
-        "SqrtGaussian, or give a Gaussian updates::joseph(); a UdGaussian's update is Carlson's without the square "
-        "roots already"
-    );
-    return true;
-}
+using CovarianceFormUpdate = std::conditional_t<std::is_same_v<Form, updates::Carlson>, updates::Standard, Form>;
 
 /** What updates::Joseph needs beyond the gain: \f$ H \f$, and the \f$ R \f$ it adds back. */
 template <typename Jacobian, typename Noise>
@@ -505,9 +500,9 @@ struct ConditionedInPlace
 
 /** Conditions \a state in place on an observation whose residual from the predicted output is
  * \a residual, normalized in the output space, with output covariance \a outputCov, of which only
- * the lower triangle is read, and cross-covariance \a cross with \a state; its covariance by
- * \a form, with \a linearize giving updates::Joseph its JosephTerms (decisions.md [borrowed-intermediates]). The
- * updates::Standard mirrors the covariance's lower triangle and subtracts
+ * the lower triangle is read, and cross-covariance \a cross with \a state; its covariance by the
+ * CovarianceFormUpdate of \a ChosenForm, with \a linearize giving updates::Joseph its JosephTerms (decisions.md
+ * [borrowed-intermediates]). The updates::Standard mirrors the covariance's lower triangle and subtracts
  * \f$ K \Sigma_{xy}^T \f$ where it is; the other forms read the symmetric prior while forming
  * theirs. The covariance, formed in the tangent space at the prior mean, is then carried to the
  * one at the posterior mean by resetCovariance() [covariance-reset], which does nothing on a space with an
@@ -544,7 +539,7 @@ template <
     typename Residual,
     typename OutputMatrix,
     typename Cross,
-    typename Form,
+    typename ChosenForm,
     typename Linearize,
     std::size_t K,
     typename Accept = AcceptEvery,
@@ -555,14 +550,15 @@ kalmanConditionInPlace(
     Eigen::MatrixBase<Residual> const & residual,
     OutputMatrix & outputCov,
     Cross const & cross,
-    Form const & form,
+    ChosenForm const &,
     Linearize const & linearize,
     [[maybe_unused]] ConsideredRows<K> const & considered,
     Accept const & accept = {},
     Carry const & = {}
 )
 {
-    static_assert(internal::checkNotCarlson<Form>());
+    using Form = CovarianceFormUpdate<ChosenForm>;
+    [[maybe_unused]] constexpr auto form = Form{};
     using Matrix = typename GaussianParams<Space, Scalar>::MatrixType;
     [[maybe_unused]] Eigen::Index const nd = state.differenceDimension();
     [[maybe_unused]] Eigen::Index const md = outputCov.rows();

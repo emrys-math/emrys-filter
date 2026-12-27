@@ -139,6 +139,7 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/sqrt_filter_carlson.cpp
     Filters/sqrt_filter_carlson_blocks.cpp
     Filters/sqrt_filter_carlson_rounding.cpp
+    Filters/carlson_other_forms.cpp
     Filters/sqrt_filter_singular.cpp
     Filters/sqrt_filter_mixtures.cpp
     Filters/sqrt_filter_linearized.cpp

@@ -392,8 +392,7 @@ updateCovarianceGivenShared(
     {
         // The covariance update in the measurement's form; updates::Joseph's R is the noise plus the
         // linearization error of the measurement before it, N + Omega from the predicted measurement's parts.
-        using Form = std::remove_cvref_t<decltype(resolved.covarianceUpdate())>;
-        static_assert(internal::checkNotCarlson<Form>());
+        using Form = CovarianceFormUpdate<std::remove_cvref_t<decltype(resolved.covarianceUpdate())>>;
         using CovMatrix = std::remove_cvref_t<decltype(posterior.sharedSpread())>;
         if constexpr (std::is_same_v<Form, updates::Standard> || std::is_same_v<Form, updates::Symmetric>)
         {
@@ -431,7 +430,7 @@ updateCovarianceGivenShared(
             // updates::Joseph reads the symmetric prior while it forms the posterior.
             CovMatrix symmetric = prior.covarianceLower();
             symmetric.template triangularView<Eigen::StrictlyUpper>() = symmetric.transpose();
-            posterior.sharedSpread() = posteriorCov(resolved.covarianceUpdate(), symmetric, gain, cross, s, [&] {
+            posterior.sharedSpread() = posteriorCov(Form{}, symmetric, gain, cross, s, [&] {
                 auto linearization = statisticalLinearization(predicted);
                 using Linearization = decltype(linearization);
                 InnovationMatrix unexplained = linearization.errorCov;

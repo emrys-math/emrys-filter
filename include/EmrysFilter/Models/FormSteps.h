@@ -2125,7 +2125,6 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(internal::checkNoiseFixedForForm<M>());
-    static_assert(internal::checkNotCarlson<typename M::FormType>());
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
         "an information form takes carries::reset() alone (#110): its update adds information about its reference "
@@ -2341,7 +2340,6 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(internal::checkNoiseFixedForForm<M>());
-    static_assert(internal::checkNotCarlson<typename M::FormType>());
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
         "an information form takes carries::reset() alone (#110): its update adds information about its reference "
