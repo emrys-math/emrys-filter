@@ -20,7 +20,6 @@ using Emrys::toSqrt;
 
 namespace updates = Emrys::updates;
 namespace forms = EmrysTest::FormFilters;
-namespace considering = EmrysTest::Consider;
 namespace blocks = EmrysTest::RbForms;
 
 namespace
@@ -71,7 +70,7 @@ TEST(SqrtFilterCarlsonBlocks, CarriesTheRootOnAnAttitude)
 // rounding, and the rest of the posterior is the covariance form's consider update.
 TEST(SqrtFilterCarlsonBlocks, ConsidersABlock)
 {
-    namespace c = considering;
+    namespace c = EmrysTest::Consider;
     auto const prior = c::makePrior();
     auto const check = [&](auto const & considered, Eigen::Index row) {
         auto const model = c::makeRangeModel(c::rangeNoise);
