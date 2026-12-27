@@ -37,9 +37,10 @@ def directives(kind, header, claim, path, me):
     if kind == 'constraint':
         return [f'// expected-note@{path}:* {{{{{claim}}}}}']
     # The call's error names the function: `call to deleted function 'given'`, `call to deleted
-    # constructor of 'MutableEntry'`, or `selected deleted operator '='`.
+    # constructor of 'MutableEntry'`, or `selected deleted operator '='`. Only what stands inside {{}}
+    # in an -re directive is a regular expression; the name is matched literally.
     name = re.match(r'[A-Za-z_~][A-Za-z_0-9=]*', claim).group(0)
-    named = re.sub(r'^operator', "operator '?", re.escape(name))
+    named = re.sub(r'^operator', "operator{{ ?'?}}", name)
     return [
         f'// expected-error-re@{me}:* {{{{{{{{.*}}}}deleted{{{{.*}}}}{named}}}}}',
         f'// expected-note-re@{path}:* {{{{{{{{.*}}}}explicitly {{{{(marked )?}}}}deleted}}}}',
