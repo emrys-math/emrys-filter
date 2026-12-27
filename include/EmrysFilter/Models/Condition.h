@@ -3,10 +3,10 @@
 /** \file
  * The Kalman conditioning of a marked input on an observation of a transform's output (decisions.md
  * [covariance-update-forms], [innovation-cholesky], [linearization-forms]): condition() with the
- * updates::Standard, updates::Symmetric, and updates::Joseph covariance forms and the CovarianceUpdate
- * concept, its result Conditioned, and statisticalLinearization() of a result in its marked input. It reads
- * only what Linearization.h defines, so an update needs none of the transform's machinery. Read Methods.h
- * next.
+ * updates::Standard, updates::Symmetric, and updates::Joseph covariance forms, updates::Carlson, which the
+ * square-root form alone takes, and the CovarianceUpdate concept, its result Conditioned, and
+ * statisticalLinearization() of a result in its marked input. It reads only what Linearization.h defines, so an update
+ * needs none of the transform's machinery. Read Methods.h next.
  */
 
 #include <algorithm>
@@ -56,8 +56,8 @@ struct Conditioned
 
 /** \ingroup Transforms
  * \brief The covariance update forms, each made by its factory (decisions.md [policy-factories],
- * [covariance-update-forms]): standard(), symmetric(), and joseph(). The types beside them name a
- * form where a type is needed.
+ * [covariance-update-forms]): standard(), symmetric(), and joseph(), and carlson() of a square-root form. The types
+ * beside them name a form where a type is needed.
  */
 namespace updates
 {
@@ -136,14 +136,49 @@ joseph()
     return {};
 }
 
+/** \ingroup Transforms
+ * The update of a square-root form, a SqrtGaussianParams, one scalar at a time by carlsonUpdate(), in place of the
+ * triangularization of an array that it updates by otherwise. The posterior is the same but for rounding, and it is
+ * given to a SqrtKalmanFilter, or a filter whose components, cells, or particles hold a SqrtGaussian, for a
+ * measurement far more precise than the prior in \c float.
+ *
+ * The array holds the prior's root beside the noise's, and a reflection rounds relative to its largest entries. So
+ * where the prior's standard deviation is \f$ \sigma \f$ times the noise's in every direction that the measurements
+ * determine, the posterior, of the noise's size, keeps a relative error of about \f$ \sigma \f$ times the scalar's
+ * rounding: \f$ 10^{-3} \f$ in \c float at \f$ \sigma = 10^4 \f$. Carlson's update forms no such array, and usually
+ * keeps the posterior to rounding there. An entry of its root can still cancel, which depends on the order of the
+ * state's coordinates: on the example of \ref Thornton1976 "Thornton (1976)", Section 2.6, it loses the digits that
+ * the array loses in the order the source gives, and keeps them with the two coordinates exchanged, where the U-D
+ * form, whose factor is upper triangular, does the reverse (tests/Filters/sqrt_filter_carlson_rounding.cpp).
+ *
+ * It takes a square root for each coordinate of the state and each scalar of the measurement. A measurement noise
+ * that is not diagonal is made so by its factors \f$ U D U^T \f$ first, as the U-D form's update makes it, so it must
+ * be positive semidefinite, and a singular one must have its zero pivots exact.
+ *
+ * The update of \ref Carlson1973 "Carlson (1973)", as given in \ref Thornton1976 "Thornton (1976)", Section 2.4.
+ *
+ * \sa Standard, SqrtKalmanFilter
+ */
+struct Carlson
+{};
+
+/** \ingroup Transforms
+ * \returns the Carlson update of a square-root form
+ */
+[[nodiscard]] constexpr Carlson
+carlson()
+{
+    return {};
+}
+
 }  // namespace updates
 
 /** \ingroup Transforms
- * One of the covariance updates: updates::Standard, updates::Symmetric, or updates::Joseph.
+ * One of the covariance updates: updates::Standard, updates::Symmetric, updates::Joseph, or updates::Carlson.
  */
 template <typename T>
-concept CovarianceUpdate =
-    std::is_same_v<T, updates::Standard> || std::is_same_v<T, updates::Symmetric> || std::is_same_v<T, updates::Joseph>;
+concept CovarianceUpdate = std::is_same_v<T, updates::Standard> || std::is_same_v<T, updates::Symmetric>
+                        || std::is_same_v<T, updates::Joseph> || std::is_same_v<T, updates::Carlson>;
 
 /** \ingroup Transforms
  * The statistical linearization of an output in an input, from statisticalLinearization(): the
@@ -186,6 +221,22 @@ struct StatisticalLinearization
 
 namespace internal
 {
+
+/** \returns true, when it compiles: a form of the %Gaussian other than the square-root form refuses updates::Carlson as
+ * the covariance update \a Form, which updates a root it does not hold (decisions.md [covariance-update-forms])
+ */
+template <typename Form>
+[[nodiscard]] consteval bool
+checkNotCarlson()
+{
+    static_assert(
+        !std::is_same_v<Form, updates::Carlson>,
+        "updates::carlson() is the square-root form's (decisions.md [covariance-update-forms]): filter in a "
+        "SqrtGaussian, or give a Gaussian updates::joseph(); a UdGaussian's update is Carlson's without the square "
+        "roots already"
+    );
+    return true;
+}
 
 /** What updates::Joseph needs beyond the gain: \f$ H \f$, and the \f$ R \f$ it adds back. */
 template <typename Jacobian, typename Noise>
@@ -511,6 +562,7 @@ kalmanConditionInPlace(
     Carry const & = {}
 )
 {
+    static_assert(internal::checkNotCarlson<Form>());
     using Matrix = typename GaussianParams<Space, Scalar>::MatrixType;
     [[maybe_unused]] Eigen::Index const nd = state.differenceDimension();
     [[maybe_unused]] Eigen::Index const md = outputCov.rows();

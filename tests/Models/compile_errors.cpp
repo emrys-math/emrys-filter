@@ -1,6 +1,6 @@
 // The compile errors that the models claim (Models/Transform.h, MeasurementModel.h, MeasurementReads.h, Measurement.h,
 // Likelihood.h, Simulation.h, ProcessModel.h, SwitchingModel.h, Consistency.h, CramerRao.h, FormSteps.h,
-// NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h,
+// Condition.h, NamedArguments.h, Hessians.h, PointOutput.h, Increments.h, IncrementBlocks.h, Insertion.h, UdSteps.h,
 // TimeDerivatives.h, Constraint.h, AdaptiveNoise.h, ColoredNoise.h): each case
 // below is a misuse that must fail to compile with the static_assert it names, checked by tests/compile_errors.cmake.
 // Without a case the file compiles, which checks what the cases share. The evidence for [coverage]'s negative compile
@@ -1577,6 +1577,77 @@ udRepair()
     auto filter = Emrys::UdKalmanFilter{makeModel(), Emrys::UdGaussianParams<State>{State{}}};
     auto const fix =
         Emrys::observe(Emrys::methods::linearized(), makeFixModel(), Eigen::Vector2d::Zero(), Emrys::roots::ridge());
+    [[maybe_unused]] auto const updated = filter.update(fix);
+}
+#endif
+
+#if defined(COVARIANCE_CARLSON)  // static_assert: Condition.h: updates::carlson() is the square-root form's
+[[maybe_unused]] void
+covarianceCarlson()
+{
+    auto filter = Emrys::KalmanFilter{
+        makeModel(),
+        Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()}
+    };
+    auto const fix = Emrys::observe(
+        Emrys::methods::linearized(),
+        makeFixModel(),
+        Eigen::Vector2d::Zero(),
+        Emrys::updates::carlson()
+    );
+    [[maybe_unused]] auto const updated = filter.update(fix);
+}
+#endif
+
+#if defined(UD_CARLSON)  // static_assert: Condition.h: updates::carlson() is the square-root form's
+[[maybe_unused]] void
+udCarlson()
+{
+    auto filter = Emrys::UdKalmanFilter{makeModel(), Emrys::UdGaussianParams<State>{State{}}};
+    auto const fix = Emrys::observe(
+        Emrys::methods::linearized(),
+        makeFixModel(),
+        Eigen::Vector2d::Zero(),
+        Emrys::updates::carlson()
+    );
+    [[maybe_unused]] auto const updated = filter.update(fix);
+}
+#endif
+
+#if defined(INFO_CARLSON)  // static_assert: Condition.h: updates::carlson() is the square-root form's
+[[maybe_unused]] void
+infoCarlson()
+{
+    auto filter = Emrys::InfoFilter{
+        makeModel(),
+        Emrys::toInfo(Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()})
+            .value()
+    };
+    auto const fix = Emrys::observe(
+        Emrys::methods::linearized(),
+        makeFixModel(),
+        Eigen::Vector2d::Zero(),
+        Emrys::updates::carlson()
+    );
+    [[maybe_unused]] auto const updated = filter.update(fix);
+}
+#endif
+
+#if defined(SQRT_INFO_CARLSON)  // static_assert: Condition.h: updates::carlson() is the square-root form's
+[[maybe_unused]] void
+sqrtInfoCarlson()
+{
+    auto filter = Emrys::SqrtInfoFilter{
+        makeModel(),
+        Emrys::toSqrtInfo(Emrys::GaussianParams<State>{State{}, Eigen::Vector4d::Zero(), Eigen::Matrix4d::Identity()})
+            .value()
+    };
+    auto const fix = Emrys::observe(
+        Emrys::methods::linearized(),
+        makeFixModel(),
+        Eigen::Vector2d::Zero(),
+        Emrys::updates::carlson()
+    );
     [[maybe_unused]] auto const updated = filter.update(fix);
 }
 #endif

@@ -21,12 +21,14 @@
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 
+#include <EmrysFilter/Core/CarlsonUpdate.h>
 #include <EmrysFilter/Core/Macros.h>
 #include <EmrysFilter/Core/Math.h>
 #include <EmrysFilter/Core/Multiply.h>
 #include <EmrysFilter/Core/ScaledIdentity.h>
 #include <EmrysFilter/Core/Solve.h>
 #include <EmrysFilter/Core/Triangularization.h>
+#include <EmrysFilter/Core/UdFactorization.h>
 #include <EmrysFilter/Distributions/Component.h>
 #include <EmrysFilter/Distributions/Gaussian.h>
 #include <EmrysFilter/Distributions/GaussianForm.h>
@@ -1429,6 +1431,264 @@ private:
         internal::uninitialized<NoiseRoot>();  ///< \f$ S_0^{1/2} \f$, or nothing
 };
 
+/** \returns whether every entry of \a matrix below its diagonal is zero: whether a covariance of which only the lower
+ * triangle is read is diagonal, and so its own U-D factors.
+ */
+template <typename Matrix>
+[[nodiscard]] bool
+hasZeroStrictLower(Matrix const & matrix)
+{
+    for (Eigen::Index j = 0; j < matrix.cols(); ++j)
+    {
+        for (Eigen::Index i = j + 1; i < matrix.rows(); ++i)
+        {
+            if (matrix(i, j) != typename Matrix::Scalar(0))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/** Makes the components of a measurement \f$ r = H \delta + v \f$ independent, for an update that folds them in one at
+ * a time: the noise \a noise, \f$ S_0 = U_R D_R U_R^T \f$, is factorized by udFactorize(), \a rows, \f$ H \f$, and
+ * \a residual, \f$ r \f$ or a matrix over the measurement, are multiplied by \f$ U_R^{-1} \f$ in place, and
+ * \a variances is set to \f$ D_R \f$ (\ref Ramos2022 "Ramos et al. (2022)", Appendix III.D). A diagonal noise is its
+ * own factors, so \a rows and \a residual stay as they are, and may be constant for one diagonal by type
+ * (decisions.md [diagonal-noise]).
+ *
+ * \returns nothing, or, with \a rows and \a residual unchanged, the error of udFactorize(), which a diagonal noise's
+ *          variances are checked for as udFactorize() checks its pivots
+ */
+template <typename Noise, typename Rows, typename Residual, typename Variances>
+[[nodiscard]] std::optional<GaussianError>
+decorrelateMeasurement(
+    Noise const & noise,
+    [[maybe_unused]] Rows & rows,
+    [[maybe_unused]] Residual & residual,
+    Variances & variances
+)
+{
+    variances = noise.diagonal();
+    if constexpr (!DiagonalExpression<Noise>)
+    {
+        // A dense noise that is diagonal, as independent readings have, skips the factorization and the solves for
+        // the same result.
+        if (!internal::hasZeroStrictLower(noise))
+        {
+            auto const factors = udFactorize(noise);
+            if (!factors)
+            {
+                return factors.error();
+            }
+            auto const upper = factors->unitUpper.template triangularView<Eigen::UnitUpper>();
+            internal::solveInPlace(upper, rows);
+            internal::solveInPlace(upper, residual);
+            variances = factors->diagonal;
+            return std::nullopt;
+        }
+    }
+    for (Eigen::Index j = variances.size() - 1; j >= 0; --j)
+    {
+        if (!isFinite(variances(j)))
+        {
+            return GaussianError::NonFinite;
+        }
+        if (variances(j) < typename Variances::Scalar(0))
+        {
+            return GaussianError::NotPositiveDefinite;
+        }
+    }
+    return std::nullopt;
+}
+
+/** Folds a measurement's independent components into the lower-triangular \a root of a covariance by carlsonUpdate(),
+ * one at a time: row \f$ i \f$ of \a rows, \f$ h_i \f$, with the variance \f$ i \f$ of \a variances. With
+ * \f$ \bar K_i = P_{i-1} h_i^T \f$ and \f$ \alpha_i \f$ what each update gives, \a deviations is set to
+ * \f$ \sqrt{\alpha_i} \f$ and the columns of \a gain to \f$ \bar K_i / \sqrt{\alpha_i} \f$, so that with
+ * \f$ G \f$ for \a gain the posterior is \f$ P - G G^T \f$, and a residual whose whitened innovations are \f$ w \f$
+ * (whitenByScalars()) moves the mean by \f$ G w \f$.
+ *
+ * \returns nothing, or, with \a root, \a gain, and \a deviations unspecified, GaussianError::NonFinite if a scalar's
+ *          innovation variance is not finite, or GaussianError::NotPositiveDefinite if it is zero
+ */
+template <typename Root, typename Rows, typename Variances, typename Gain>
+[[nodiscard]] std::optional<GaussianError>
+foldScalars(Root & root, Rows const & rows, Variances const & variances, Gain & gain, Variances & deviations)
+{
+    using Scalar = typename Root::Scalar;
+    MatrixOf<Scalar, Root::RowsAtCompileTime, 1, Root::MaxRowsAtCompileTime, 1> scalarGain(root.rows());
+    for (Eigen::Index i = 0; i < rows.rows(); ++i)
+    {
+        Scalar const variance = carlsonUpdate(root, rows.row(i), variances(i), scalarGain);
+        if (!isFinite(variance))
+        {
+            return GaussianError::NonFinite;
+        }
+        if (!(variance > Scalar(0)))
+        {
+            return GaussianError::NotPositiveDefinite;
+        }
+        deviations(i) = Eigen::numext::sqrt(variance);
+        gain.col(i) = scalarGain / deviations(i);
+    }
+    return std::nullopt;
+}
+
+/** Turns \a residual, a decorrelated residual or a matrix whose columns are some, into the whitened innovations of the
+ * scalars foldScalars() folded in: \f$ w_i = \bigl(r_i - h_i \sum_{j < i} G_j w_j\bigr) / \sqrt{\alpha_i} \f$, the
+ * innovation of each given those before it, over its standard deviation. They are independent with unit variances, so
+ * the NIS is \f$ |w|^2 \f$.
+ */
+template <typename Rows, typename Gain, typename Deviations, typename Residual>
+void
+whitenByScalars(Rows const & rows, Gain const & gain, Deviations const & deviations, Residual & residual)
+{
+    for (Eigen::Index i = 0; i < rows.rows(); ++i)
+    {
+        for (Eigen::Index j = 0; j < i; ++j)
+        {
+            residual.row(i) -= rows.row(i).dot(gain.col(j)) * residual.row(j);
+        }
+        residual.row(i) /= deviations(i);
+    }
+}
+
+/** \returns the lower-triangular root of the consider update's posterior [consider-states], from the full update's
+ * \a root and \a gain, the gain \f$ G \f$ of foldScalars(): with \f$ \tilde G \f$ the rows of \f$ G \f$ at the blocks
+ * \a considered and zeros elsewhere, the root of \f$ P^+ + \tilde G \tilde G^T \f$. The Joseph form of a gain
+ * \f$ \tilde K \f$ is the optimal gain's posterior plus \f$ (K - \tilde K) S (K - \tilde K)^T \f$, which is
+ * \f$ \tilde G \tilde G^T \f$ where \f$ \tilde K \f$ is \f$ K \f$ with its rows at the considered blocks zeroed. It
+ * adds to the considered rows alone what the full update took from them, so the other rows of the array are of the
+ * posterior's size, and the triangularization rounds each row relative to its own.
+ */
+template <typename Root, typename Gain, std::size_t K>
+[[nodiscard]] Root
+consideredRoot(Root const & root, Gain const & gain, ConsideredRows<K> const & considered)
+{
+    constexpr int N = Root::RowsAtCompileTime;
+    constexpr int NMax = Root::MaxRowsAtCompileTime;
+    constexpr int M = Gain::ColsAtCompileTime;
+    constexpr int MMax = Gain::MaxColsAtCompileTime;
+    using Stacked = MatrixOf<typename Root::Scalar, N, sizeSum<N, M>, NMax, sizeSum<NMax, MMax>>;
+    Eigen::Index const n = root.rows();
+    Eigen::Index const m = gain.cols();
+    Stacked stacked = Stacked::Zero(n, n + m);
+    stacked.leftCols(n) = root;
+    for (BlockRows const rows : considered)
+    {
+        stacked.block(rows.start, n, rows.size, m) = gain.middleRows(rows.start, rows.size);
+    }
+    return lowerTriangularRoot(stacked);
+}
+
+/** foldIntoSqrt() under updates::Carlson (decisions.md [covariance-update-forms]): the measurement's components are
+ * made independent by decorrelateMeasurement() and folded into the root one at a time by carlsonUpdate()
+ * (foldScalars()), with no array of the prior's root beside the noise's. The root it leaves is triangular, so it is
+ * triangularized again only where a carry or a consider update changes it (consideredRoot()). The covariance reported
+ * with the innovation,
+ * \f$ (H S)(H S)^T + S_0 \f$, is formed for the report alone, and only its lower triangle, the part an Innovation
+ * reads, as foldIntoUd() forms it. Its arguments are foldIntoSqrt()'s.
+ *
+ * \returns what foldIntoSqrt() returns, or, with \a state unchanged, GaussianError::NonFinite if a scalar's innovation
+ *          variance is not finite, or the error of udFactorize() if \f$ S_0 \f$ has no factorization, as foldIntoUd()
+ *          does
+ */
+template <
+    typename Carry,
+    typename Space,
+    typename Scalar,
+    typename MeasurementSpace,
+    typename Noise,
+    typename Accept,
+    std::size_t K,
+    typename Kept>
+[[nodiscard]] std::expected<FilterUpdate<MeasurementSpace, 1, Scalar>, GaussianError>
+foldIntoSqrtByScalars(
+    SqrtGaussianParams<Space, Scalar> & state,
+    MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
+    Accept const & accept,
+    ConsideredRows<K> const & considered,
+    Kept const & kept
+)
+{
+    using Form = SqrtGaussianParams<Space, Scalar>;
+    using Linearization = MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise>;
+    using InnovationMatrix = typename GaussianParams<MeasurementSpace, Scalar>::MatrixType;
+    using Jacobian = typename Linearization::JacobianMatrix;
+    using InnovationVector = typename Linearization::InnovationVector;
+    using Gain = typename Eigen::Transpose<Jacobian>::PlainObject;
+    auto const & space = state.space();
+    Eigen::Index const m = linearization.residual.size();
+
+    // The rows folded in: U_R^{-1} H, a copy to solve in, or H itself where the noise is diagonal by type.
+    using Rows = std::conditional_t<DiagonalExpression<Noise>, Jacobian const &, Jacobian>;
+    Rows rows = linearization.jacobian;
+    InnovationVector whitened = linearization.residual;
+    InnovationVector noiseVariances(m);
+    if (auto const error = decorrelateMeasurement(linearization.noise, rows, whitened, noiseVariances))
+    {
+        return std::unexpected{*error};
+    }
+    typename Form::MatrixType posterior = state.root();
+    Gain gain(state.differenceDimension(), m);
+    InnovationVector deviations(m);
+    if (auto const error = foldScalars(posterior, rows, noiseVariances, gain, deviations))
+    {
+        return std::unexpected{*error};
+    }
+    whitenByScalars(rows, gain, deviations, whitened);
+    auto const statistics =
+        InnovationStatistics<Scalar>{whitened.squaredNorm(), Scalar(2) * deviations.array().log().sum()};
+
+    // The innovation's covariance from the prior's root: S = S_0 + (H S)(H S)^T, its lower triangle alone.
+    Gain const projected = multiply(linearization.jacobian, asTriangular<Eigen::Lower>(state.root())).transpose();
+    InnovationMatrix innovationCov = linearization.noise;
+    for (Eigen::Index j = 0; j < m; ++j)
+    {
+        for (Eigen::Index i = j; i < m; ++i)
+        {
+            innovationCov(i, j) += projected.col(i).dot(projected.col(j));
+        }
+    }
+    if constexpr (acceptsByNis<Accept>)
+    {
+        if (!accept(statistics.nis, m))
+        {
+            return oneBranch(
+                Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics},
+                false
+            );
+        }
+    }
+
+    if constexpr (K > 0)
+    {
+        posterior = consideredRoot(posterior, gain, considered);
+        zeroConsideredRows(gain, considered);
+    }
+    typename Form::DifferenceVectorType const step = multiply(gain, whitened);
+    typename Form::VectorType const start = state.mean();
+    if constexpr (!std::is_same_v<Kept, std::monostate>)
+    {
+        if (kept)
+        {
+            posterior = *kept;
+        }
+    }
+    if constexpr (foldCarries<Carry, Space>)
+    {
+        auto const g = carryJacobian<Carry>(space, start, step);
+        posterior = lowerTriangularRoot(typename Form::MatrixType{multiply(g, asTriangular<Eigen::Lower>(posterior))});
+    }
+    state.setMean(Emrys::plus(space, start, step));
+    state.setRoot(std::move(posterior));
+    return oneBranch(
+        Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics}
+    );
+}
+
 /** Folds the linearization \a linearization of a measurement into the square-root form \a state
  * (decisions.md [gaussian-forms]): the joint of the innovation and the state has the rectangular root
  * \f[ W = \begin{bmatrix} H S & S_0^{1/2} \\ S & 0 \end{bmatrix}, \qquad
@@ -1469,6 +1729,10 @@ private:
  * entry is the full update's. The innovation, and so the NIS and log-likelihood, are the
  * linearization's whether blocks are considered or not.
  *
+ * Householder reflections round relative to the array's largest entries, so a posterior much smaller than \f$ S \f$
+ * keeps their error: under updates::Carlson as \a Update the measurement is folded in by foldIntoSqrtByScalars()
+ * instead (decisions.md [covariance-update-forms]).
+ *
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written
  * (decisions.md [update-outcomes]).
  *
@@ -1480,6 +1744,7 @@ private:
  */
 template <
     typename Carry = carries::Reset,
+    typename Update = updates::Standard,
     typename Space,
     typename Scalar,
     typename MeasurementSpace,
@@ -1496,70 +1761,77 @@ foldIntoSqrt(
     Kept const & kept = {}
 )
 {
-    using Form = SqrtGaussianParams<Space, Scalar>;
-    using InnovationGaussian = GaussianParams<MeasurementSpace, Scalar>;
-    constexpr bool Considers = K > 0;
-    auto const & space = state.space();
-    Eigen::Index const m = linearization.residual.size();
-    auto const & factor = state.root();
-
-    auto const array = SqrtUpdateArray<Space, MeasurementSpace, Scalar, Considers>{factor, linearization};
-    if (array.isSingular())
+    if constexpr (std::is_same_v<Update, updates::Carlson>)
     {
-        return std::unexpected{GaussianError::NotPositiveDefinite};
-    }
-    auto const innovationFactor = array.innovationFactor();
-    auto gainFactor = array.gainFactor();
-    if constexpr (Considers)
-    {
-        // K L_yy's rows at the considered blocks zeroed, so the step leaves them [consider-states].
-        zeroConsideredRows(gainFactor, considered);
-    }
-
-    typename InnovationGaussian::DifferenceVectorType whitened = linearization.residual;
-    internal::solveInPlace(innovationFactor.template triangularView<Eigen::Lower>(), whitened);
-    auto const statistics = InnovationStatistics<Scalar>{whitened.squaredNorm(), array.logDeterminant()};
-    auto innovationCov = internal::plainFrom<typename InnovationGaussian::MatrixType>(
-        multiply(innovationFactor, innovationFactor.transpose())
-    );
-    if constexpr (acceptsByNis<Accept>)
-    {
-        if (!accept(statistics.nis, m))
-        {
-            return oneBranch(
-                Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics},
-                false
-            );
-        }
-    }
-
-    typename Form::DifferenceVectorType const step = multiply(gainFactor, whitened);
-    typename Form::VectorType const start = state.mean();
-    // What the reflections left of the state columns, below the rows they zeroed, is a root of the
-    // posterior covariance; carried to the new mean by the carry, where it changes anything, and
-    // triangularized once.
-    typename Form::MatrixType posterior = array.posteriorRoot(factor, gainFactor);
-    if constexpr (!std::is_same_v<Kept, std::monostate>)
-    {
-        if (kept)
-        {
-            posterior = *kept;
-        }
-    }
-    if constexpr (foldCarries<Carry, Space>)
-    {
-        auto const g = carryJacobian<Carry>(space, start, step);
-        posterior = lowerTriangularRoot(typename Form::MatrixType{multiply(g, posterior)});
+        return foldIntoSqrtByScalars<Carry>(state, linearization, accept, considered, kept);
     }
     else
     {
-        posterior = lowerTriangularRoot(posterior);
+        using Form = SqrtGaussianParams<Space, Scalar>;
+        using InnovationGaussian = GaussianParams<MeasurementSpace, Scalar>;
+        constexpr bool Considers = K > 0;
+        auto const & space = state.space();
+        Eigen::Index const m = linearization.residual.size();
+        auto const & factor = state.root();
+
+        auto const array = SqrtUpdateArray<Space, MeasurementSpace, Scalar, Considers>{factor, linearization};
+        if (array.isSingular())
+        {
+            return std::unexpected{GaussianError::NotPositiveDefinite};
+        }
+        auto const innovationFactor = array.innovationFactor();
+        auto gainFactor = array.gainFactor();
+        if constexpr (Considers)
+        {
+            // K L_yy's rows at the considered blocks zeroed, so the step leaves them [consider-states].
+            zeroConsideredRows(gainFactor, considered);
+        }
+
+        typename InnovationGaussian::DifferenceVectorType whitened = linearization.residual;
+        internal::solveInPlace(innovationFactor.template triangularView<Eigen::Lower>(), whitened);
+        auto const statistics = InnovationStatistics<Scalar>{whitened.squaredNorm(), array.logDeterminant()};
+        auto innovationCov = internal::plainFrom<typename InnovationGaussian::MatrixType>(
+            multiply(innovationFactor, innovationFactor.transpose())
+        );
+        if constexpr (acceptsByNis<Accept>)
+        {
+            if (!accept(statistics.nis, m))
+            {
+                return oneBranch(
+                    Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics},
+                    false
+                );
+            }
+        }
+
+        typename Form::DifferenceVectorType const step = multiply(gainFactor, whitened);
+        typename Form::VectorType const start = state.mean();
+        // What the reflections left of the state columns, below the rows they zeroed, is a root of the
+        // posterior covariance; carried to the new mean by the carry, where it changes anything, and
+        // triangularized once.
+        typename Form::MatrixType posterior = array.posteriorRoot(factor, gainFactor);
+        if constexpr (!std::is_same_v<Kept, std::monostate>)
+        {
+            if (kept)
+            {
+                posterior = *kept;
+            }
+        }
+        if constexpr (foldCarries<Carry, Space>)
+        {
+            auto const g = carryJacobian<Carry>(space, start, step);
+            posterior = lowerTriangularRoot(typename Form::MatrixType{multiply(g, posterior)});
+        }
+        else
+        {
+            posterior = lowerTriangularRoot(posterior);
+        }
+        state.setMean(Emrys::plus(space, start, step));
+        state.setRoot(std::move(posterior));
+        return oneBranch(
+            Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics}
+        );
     }
-    state.setMean(Emrys::plus(space, start, step));
-    state.setRoot(std::move(posterior));
-    return oneBranch(
-        Innovation<MeasurementSpace, Scalar>{linearization.residual, std::move(innovationCov), statistics}
-    );
 }
 
 /** The blocks \a reads of the square-root form \a state as a RootInput: the mean's entries and
@@ -1616,7 +1888,7 @@ readRootOf(Reads const & reads, Point const & point, Root const & covarianceRoot
  * the Joseph form with the gain's rows there zeroed, and an Iterated method's iterates keep them at
  * the prior (foldIntoSqrt(), RootIteration, decisions.md [consider-states]). An Iterated update under
  * keepsPriorJacobian takes the root of the linearization at the prior, carried once over the whole step, as the
- * covariance form does (foldedAtPrior(), #110).
+ * covariance form does (foldedAtPrior(), #110). updates::Carlson changes how each fold is computed (foldIntoSqrt()).
  * \a accept, an acceptor (see AcceptEvery), is asked on the NIS before \a state is written
  * (decisions.md [update-outcomes]).
  *
@@ -1650,6 +1922,7 @@ updateInPlace(
     );
     using Method = typename M::MethodType;
     using Carry = typename M::CarryType;
+    using Update = typename M::FormType;
     auto const & space = state.space();
     auto const resolved = resolveMeasurement<Scalar>(measurement, space);
     // The blocks considered, which the fold keeps as the prior has them [consider-states].
@@ -1659,14 +1932,14 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAbout<Scalar>(space, state.mean(), reference, resolved),
             [&](auto const & linearization) {
-                return foldIntoSqrt<Carry>(state, linearization, accept, considered);
+                return foldIntoSqrt<Carry, Update>(state, linearization, accept, considered);
             }
         );
     }
     else if constexpr (isGivenEvaluation<Reference>)
     {
         using Given = GivenLinearization<std::remove_cvref_t<decltype(resolved)>, Reference>;
-        return foldIntoSqrt<Carry>(
+        return foldIntoSqrt<Carry, Update>(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved, Given{resolved, reference}),
             accept,
@@ -1676,7 +1949,7 @@ updateInPlace(
     else if constexpr (isGivenPoints<Reference>)
     {
         auto const & reads = resolved.reads();
-        return foldIntoSqrt<Carry>(
+        return foldIntoSqrt<Carry, Update>(
             state,
             linearizeMeasurementGiven<Scalar>(space, reads, readRoot(reads, state), resolved, reference),
             accept,
@@ -1709,7 +1982,7 @@ updateInPlace(
                     state,
                     resolved,
                     [&](auto & copy, auto const & linearization) {
-                        return foldIntoSqrt<Uncarried>(copy, linearization, AcceptEvery{}, considered);
+                        return foldIntoSqrt<Uncarried, Update>(copy, linearization, AcceptEvery{}, considered);
                     },
                     [](auto const & copy) {
                         return Matrix{copy.root()};
@@ -1721,16 +1994,19 @@ updateInPlace(
                 return std::monostate{};
             }
         }();
-        using Result = decltype(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered, kept));
+        using Result = decltype(foldIntoSqrt<Carry, Update>(state, iterated->linearization, accept, considered, kept));
         if (!iterated)
         {
             return Result{std::unexpected{iterated.error()}};
         }
-        return withIterations(foldIntoSqrt<Carry>(state, iterated->linearization, accept, considered, kept), *iterated);
+        return withIterations(
+            foldIntoSqrt<Carry, Update>(state, iterated->linearization, accept, considered, kept),
+            *iterated
+        );
     }
     else if constexpr (isLinearMethod<Method>)
     {
-        return foldIntoSqrt<Carry>(
+        return foldIntoSqrt<Carry, Update>(
             state,
             linearizeMeasurementAtPoint<Scalar>(space, state.mean(), resolved),
             accept,
@@ -1743,7 +2019,7 @@ updateInPlace(
         return withValue(
             linearizeMeasurementAtRoot<Scalar>(space, reads, readRoot(reads, state), resolved),
             [&](auto const & linearization) {
-                return foldIntoSqrt<Carry>(state, linearization, accept, considered);
+                return foldIntoSqrt<Carry, Update>(state, linearization, accept, considered);
             }
         );
     }
@@ -1849,6 +2125,7 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(internal::checkNoiseFixedForForm<M>());
+    static_assert(internal::checkNotCarlson<typename M::FormType>());
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
         "an information form takes carries::reset() alone (#110): its update adds information about its reference "
@@ -2064,6 +2341,7 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(internal::checkNoiseFixedForForm<M>());
+    static_assert(internal::checkNotCarlson<typename M::FormType>());
     static_assert(
         std::is_same_v<typename M::CarryType, carries::Reset> || hasIdentityReset<Space>,
         "an information form takes carries::reset() alone (#110): its update adds information about its reference "
@@ -2335,7 +2613,7 @@ updateInPlaceGiven(
     return withValue(
         linearizeGivenBlock<Scalar>(givenBlockPrior<typename R::Method>(rest), f, value),
         [&](auto const & linearization) {
-            return foldIntoSqrt<typename M::CarryType>(rest, linearization, accept, considered);
+            return foldIntoSqrt<typename M::CarryType, typename M::FormType>(rest, linearization, accept, considered);
         }
     );
 }
@@ -2371,34 +2649,72 @@ struct SharedFormUpdate
 
 /** \returns the SharedFormUpdate of the square-root form \a prior by \a linearization, with the blocks \a considered
  * kept, as foldIntoSqrt() updates one: \f$ W = L_{yy}^{-1} \f$ and \f$ G = L_{xy} \f$; or
- * GaussianError::NotPositiveDefinite where it returns it. The factor is carried to no point's mean, which is part of
- * the shared approximation (decisions.md [covariance-reset]).
+ * GaussianError::NotPositiveDefinite where it returns it. Under updates::Carlson as \a Update they are those of
+ * foldScalars(), \f$ W \f$ by whitenByScalars() of \f$ U_R^{-1} \f$, with the errors of foldIntoSqrtByScalars(). The
+ * factor is carried to no point's mean, which is part of the shared approximation (decisions.md [covariance-reset]).
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Noise, std::size_t K>
+template <
+    typename Space,
+    typename Scalar,
+    typename MeasurementSpace,
+    typename Noise,
+    std::size_t K,
+    CovarianceUpdate Update>
 [[nodiscard]] std::expected<SharedFormUpdate<SqrtGaussianParams<Space, Scalar>, MeasurementSpace>, GaussianError>
 sharedFormUpdate(
     SqrtGaussianParams<Space, Scalar> const & prior,
     MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
-    ConsideredRows<K> const & considered
+    ConsideredRows<K> const & considered,
+    Update const &
 )
 {
     using Result = SharedFormUpdate<SqrtGaussianParams<Space, Scalar>, MeasurementSpace>;
     using InnovationMatrix = typename Result::InnovationMatrix;
-    auto const array = SqrtUpdateArray<Space, MeasurementSpace, Scalar, (K > 0)>{prior.root(), linearization};
-    if (array.isSingular())
+    if constexpr (std::is_same_v<Update, updates::Carlson>)
     {
-        return std::unexpected{GaussianError::NotPositiveDefinite};
+        using InnovationVector = typename Result::InnovationTypes::DifferenceVectorType;
+        Eigen::Index const m = linearization.jacobian.rows();
+        auto rows = linearization.jacobian;
+        InnovationMatrix whitener = InnovationMatrix::Identity(m, m);
+        InnovationVector noiseVariances(m);
+        if (auto const error = decorrelateMeasurement(linearization.noise, rows, whitener, noiseVariances))
+        {
+            return std::unexpected{*error};
+        }
+        auto posterior = prior.root();
+        typename Result::Gain gain(prior.differenceDimension(), m);
+        InnovationVector deviations(m);
+        if (auto const error = foldScalars(posterior, rows, noiseVariances, gain, deviations))
+        {
+            return std::unexpected{*error};
+        }
+        whitenByScalars(rows, gain, deviations, whitener);
+        if constexpr (K > 0)
+        {
+            posterior = consideredRoot(posterior, gain, considered);
+            zeroConsideredRows(gain, considered);
+        }
+        Scalar const logDeterminant = Scalar(2) * deviations.array().log().sum();
+        return Result{std::move(whitener), std::move(gain), logDeterminant, std::move(posterior)};
     }
-    Eigen::Index const m = linearization.jacobian.rows();
-    auto gain = array.gainFactor();
-    if constexpr (K > 0)
+    else
     {
-        zeroConsideredRows(gain, considered);
+        auto const array = SqrtUpdateArray<Space, MeasurementSpace, Scalar, (K > 0)>{prior.root(), linearization};
+        if (array.isSingular())
+        {
+            return std::unexpected{GaussianError::NotPositiveDefinite};
+        }
+        Eigen::Index const m = linearization.jacobian.rows();
+        auto gain = array.gainFactor();
+        if constexpr (K > 0)
+        {
+            zeroConsideredRows(gain, considered);
+        }
+        InnovationMatrix whitener = InnovationMatrix::Identity(m, m);
+        internal::solveInPlace(array.innovationFactor().template triangularView<Eigen::Lower>(), whitener);
+        auto posterior = lowerTriangularRoot(array.posteriorRoot(prior.root(), gain));
+        return Result{std::move(whitener), std::move(gain), array.logDeterminant(), std::move(posterior)};
     }
-    InnovationMatrix whitener = InnovationMatrix::Identity(m, m);
-    internal::solveInPlace(array.innovationFactor().template triangularView<Eigen::Lower>(), whitener);
-    auto posterior = lowerTriangularRoot(array.posteriorRoot(prior.root(), gain));
-    return Result{std::move(whitener), std::move(gain), array.logDeterminant(), std::move(posterior)};
 }
 
 /** Moves the square-root form \a state forward by the affine step with transition \a transition,

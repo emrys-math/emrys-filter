@@ -4,8 +4,9 @@
 // tests/compile_errors.cmake. Without a case the file compiles, which checks what the cases share.
 // The evidence for [coverage]'s negative compile tests, for the deleted marginals and densities of
 // temporaries ([element-marginals]), for sampling only in a standard floating-point scalar, and for ranges of draws
-// that are never copied.
+// that are never copied; and those of Core/CarlsonUpdate.h, whose Bierman counterpart UdGaussian.h includes.
 
+#include <EmrysFilter/Core/CarlsonUpdate.h>
 #include <EmrysFilter/Distributions.h>
 #include <EmrysFilter/Spaces/PoseGroup.h>
 #include <EmrysFilter/Spaces/UnitQuaternion.h>
@@ -1133,6 +1134,28 @@ udBiermanGainMatrix()
     auto factors = Emrys::UdFactors<Eigen::Matrix2d>{Eigen::Matrix2d::Identity(), Eigen::Vector2d::Ones()};
     Eigen::Matrix2d gain;
     [[maybe_unused]] double const variance = Emrys::biermanUpdate(factors, Eigen::Vector2d::Ones(), 1.0, gain);
+}
+#endif
+
+#if defined(CARLSON_COEFFICIENT_MATRIX)  // static_assert: CarlsonUpdate.h: the coefficients of a scalar measurement are
+// a vector
+[[maybe_unused]] void
+carlsonCoefficientMatrix()
+{
+    Eigen::Matrix2d root = Eigen::Matrix2d::Identity();
+    Eigen::Vector2d gain;
+    Eigen::Matrix2d const coefficients = Eigen::Matrix2d::Identity();
+    [[maybe_unused]] double const variance = Emrys::carlsonUpdate(root, coefficients, 1.0, gain);
+}
+#endif
+
+#if defined(CARLSON_GAIN_MATRIX)  // static_assert: CarlsonUpdate.h: the gain of a scalar measurement is a vector
+[[maybe_unused]] void
+carlsonGainMatrix()
+{
+    Eigen::Matrix2d root = Eigen::Matrix2d::Identity();
+    Eigen::Matrix2d gain;
+    [[maybe_unused]] double const variance = Emrys::carlsonUpdate(root, Eigen::Vector2d::Ones(), 1.0, gain);
 }
 #endif
 

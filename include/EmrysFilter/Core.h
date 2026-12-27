@@ -21,7 +21,8 @@
  * a scalar (Time.h, [time-steps]), log-weights and their normalization (Weights.h), the resamplers
  * (Resampling.h), the chi-squared distribution's CDF and quantile (ChiSquared.h), the
  * triangularization that the square-root forms of the %Gaussian are built on
- * (Triangularization.h, [gaussian-forms]), the factorization \f$ U D U^T \f$ and the two algorithms that the U-D
+ * (Triangularization.h, [gaussian-forms]), the update of a lower-triangular root by one scalar measurement
+ * (CarlsonUpdate.h, [covariance-update-forms]), the factorization \f$ U D U^T \f$ and the two algorithms that the U-D
  * form is built on (UdFactorization.h), the products that keep a fixed size on Eigen's fixed-size path
  * (Multiply.h), the Cholesky factorization that the library makes itself at a small fixed size
  * (Cholesky.h, [own-cholesky]), the solve that gives a gain from a factorization of a small matrix
@@ -31,6 +32,7 @@
  */
 
 #include <EmrysFilter/Core/Allocation.h>
+#include <EmrysFilter/Core/CarlsonUpdate.h>
 #include <EmrysFilter/Core/ChiSquared.h>
 #include <EmrysFilter/Core/Cholesky.h>
 #include <EmrysFilter/Core/Execution.h>

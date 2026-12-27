@@ -144,9 +144,11 @@ static_assert(LossFunction<decltype(losses::huber())>);
 static_assert(CovarianceUpdate<updates::Standard>);
 static_assert(CovarianceUpdate<updates::Symmetric>);
 static_assert(CovarianceUpdate<updates::Joseph>);
+static_assert(CovarianceUpdate<updates::Carlson>);
 static_assert(CovarianceUpdate<decltype(updates::standard())>);
 static_assert(CovarianceUpdate<decltype(updates::symmetric())>);
 static_assert(CovarianceUpdate<decltype(updates::joseph())>);
+static_assert(CovarianceUpdate<decltype(updates::carlson())>);
 
 // carries: each a CovarianceCarry.
 static_assert(Emrys::CovarianceCarry<Emrys::carries::Reset>);

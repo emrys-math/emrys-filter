@@ -185,10 +185,11 @@ makeDriftModel()
 }
 
 // A user's measurement of the position shifted by the offsets, mildly nonlinear in the third, which
-// reads the bounded block: its read is a selection of the state by a run-time index list.
-template <typename Method = methods::Linearized>
+// reads the bounded block: its read is a selection of the state by a run-time index list. Any further arguments go to
+// observe().
+template <typename Method = methods::Linearized, typename... Args>
 auto
-makeOffsetFix(Eigen::Vector2d const & z, Method const & method = {})
+makeOffsetFix(Eigen::Vector2d const & z, Method const & method = {}, Args const &... args)
 {
     return observe(
         method,
@@ -203,7 +204,8 @@ makeOffsetFix(Eigen::Vector2d const & z, Method const & method = {})
             Emrys::outputSpace(Linear<2>{}),
             additiveNoise(GaussianParams<Linear<2>>{Eigen::Vector2d::Zero(), Eigen::Matrix2d{{1.0, 0.2}, {0.2, 0.8}}})
         ),
-        z
+        z,
+        args...
     );
 }
 

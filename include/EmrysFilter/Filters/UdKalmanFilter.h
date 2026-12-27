@@ -41,14 +41,16 @@ namespace Emrys
  * Householder reflections and keeps the covariance positive semidefinite too. Their rounding differs: the
  * square-root update triangularizes an array that holds the prior's root beside the noise's, so its error is
  * relative to the larger of the two, while Bierman's update forms each new entry of \f$ D \f$ as
- * \f$ d_j \alpha_{j-1} / \alpha_j \f$, a product and a quotient of sums of terms that are not negative, so its error
- * is relative to each entry. On the example of \ref Thornton1976 "Thornton (1976)", Section 2.6, two precise
- * measurements of a state known poorly, in \c float, this filter's covariance agrees with the one computed in
- * \c double to rounding, and the square-root filter's keeps about half the digits (tests/Filters/ud_filter.cpp
- * measures both). Neither form is the more accurate on every such measurement: in \c float, on the ranging
- * benchmark's first update, from a prior of metres to far more precise ranges, this filter's mean strays further from
- * the \c double filter's than the square-root filter's does, and over the updates after it neither form stays the
- * more accurate (\c emrys_filter_kfcore_benchmark).
+ * \f$ d_j \alpha_{j-1} / \alpha_j \f$, a product and a quotient of sums of terms that are not negative, whose error
+ * is relative to the entry. An entry of \f$ U \f$ is a difference, which cancels for some orders of the coordinates.
+ * updates::Carlson gives the square-root filter an update of the same kind. On the example of
+ * \ref Thornton1976 "Thornton (1976)", Section 2.6, two precise measurements of a state known poorly, in \c float,
+ * this filter's covariance agrees with the one computed in \c double to rounding, and the square-root filter's keeps
+ * about half the digits; with the two coordinates exchanged both keep about half
+ * (tests/Filters/sqrt_filter_carlson_rounding.cpp measures both orders). Neither form is the more accurate on every
+ * such measurement: in \c float, on the ranging benchmark's first update, from a prior of metres to far more precise
+ * ranges, this filter's mean strays further from the \c double filter's than the square-root filter's does, and over
+ * the updates after it neither form stays the more accurate (\c emrys_filter_kfcore_benchmark).
  *
  * propagate() returns a \c std::expected, empty only when an Unscented with a negative center weight leaves the
  * propagated covariance indefinite; update() returns one too, empty when a scalar's innovation has no variance

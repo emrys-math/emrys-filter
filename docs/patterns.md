@@ -100,7 +100,7 @@ A policy chooses how an algorithm runs, and holds none of your problem's data. E
 | Namespace | Chooses | Given to |
 |---|---|---|
 | `methods` | How a distribution goes through a function: `linearized()`, `unscented()`, `cubature()`, `iterated(method)` | A Kalman filter's constructor after the prior, for its propagations; `observe()` first, for one measurement |
-| `updates` | The form of the covariance update: `standard()`, `joseph()`, `symmetric()` | `observe()`, after the observation |
+| `updates` | The form of the covariance update: `standard()`, `joseph()`, `symmetric()`, and `carlson()` for a square-root form | `observe()`, after the observation |
 | `reductions` | What a filter keeps of an update's branches: `collapse()`, `select()`, `keep()`, `gate(p)` | `update()`, after the measurement |
 | `upkeep` | What is done to a state between steps: `resample(rng)`, `roughen(rng)`, `pruneBelow(p)`, `repairCovariance()` | Called on `filter.state()`, or given last to a filter's constructor and run by `maintain()` |
 | `resamplers` | How particles are drawn again | `upkeep::resample()` |

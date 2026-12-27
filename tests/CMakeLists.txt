@@ -66,6 +66,7 @@ if(EMRYS_FILTER_TEST_SHARD_distributions)
     Core/math.cpp
     Core/execution.cpp
     Core/triangularization.cpp
+    Core/carlson_update.cpp
     Core/ud_factorization.cpp
     Core/cholesky.cpp
     Core/cholesky_solves.cpp
@@ -135,6 +136,9 @@ if(EMRYS_FILTER_TEST_SHARD_filters)
     Filters/info_filter_sigma_points.cpp
     Filters/sqrt_filters.cpp
     Filters/sqrt_filter_conditioning.cpp
+    Filters/sqrt_filter_carlson.cpp
+    Filters/sqrt_filter_carlson_blocks.cpp
+    Filters/sqrt_filter_carlson_rounding.cpp
     Filters/sqrt_filter_singular.cpp
     Filters/sqrt_filter_mixtures.cpp
     Filters/sqrt_filter_linearized.cpp

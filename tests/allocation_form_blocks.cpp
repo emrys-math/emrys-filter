@@ -42,6 +42,10 @@ TEST(Allocation, FormFiltersStepOverABoundedBlockWithoutAllocating)
     auto const checkAll = [&](auto const & method) {
         auto root = SqrtKalmanFilter{makeDriftModel(), Emrys::toSqrt(makeBoundedInitial()).value()};
         check(root, method);
+        // The same root updated one scalar at a time.
+        expectStepsAllocateNothing([&](int k) {
+            use(root.update(makeOffsetFix(fixAt(k), method, Emrys::updates::carlson())).has_value());
+        });
         auto info = InfoFilter{makeDriftModel(), Emrys::toInfo(makeBoundedInitial()).value()};
         check(info, method);
         auto rootInfo = SqrtInfoFilter{makeDriftModel(), Emrys::toSqrtInfo(makeBoundedInitial()).value()};

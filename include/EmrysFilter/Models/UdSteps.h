@@ -87,26 +87,6 @@ weightedColumnsOfNoise(Noise const & noise)
     }
 }
 
-/** \returns whether every entry of \a matrix below its diagonal is zero: whether a covariance of which only the lower
- * triangle is read is diagonal, and so its own U-D factors.
- */
-template <typename Matrix>
-[[nodiscard]] bool
-hasZeroStrictLower(Matrix const & matrix)
-{
-    for (Eigen::Index j = 0; j < matrix.cols(); ++j)
-    {
-        for (Eigen::Index i = j + 1; i < matrix.rows(); ++i)
-        {
-            if (matrix(i, j) != typename Matrix::Scalar(0))
-            {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 /** \returns the factors \f$ U \f$ and \f$ D \f$ of \a covariance, of which only the lower triangle is read: by
  * udFactorize(), or from the WeightedColumns of weightedColumnsOf() where that fails. It never fails.
  */
@@ -288,49 +268,10 @@ foldIntoUd(
     using Residual = std::conditional_t<DiagonalNoise, InnovationVector const &, InnovationVector>;
     Rows rows = linearization.jacobian;
     Residual residual = linearization.residual;
-    InnovationVector noiseVariances = linearization.noise.diagonal();
-    // A diagonal noise's variances, checked as udFactorize() checks its pivots: the error, or nothing.
-    auto const varianceError = [&]() -> std::optional<GaussianError> {
-        for (Eigen::Index j = m - 1; j >= 0; --j)
-        {
-            if (!isFinite(noiseVariances(j)))
-            {
-                return GaussianError::NonFinite;
-            }
-            if (noiseVariances(j) < Scalar(0))
-            {
-                return GaussianError::NotPositiveDefinite;
-            }
-        }
-        return std::nullopt;
-    };
-    if constexpr (DiagonalNoise)
+    InnovationVector noiseVariances(m);
+    if (auto const error = decorrelateMeasurement(linearization.noise, rows, residual, noiseVariances))
     {
-        if (auto const error = varianceError())
-        {
-            return std::unexpected{*error};
-        }
-    }
-    else if (internal::hasZeroStrictLower(linearization.noise))
-    {
-        // A dense noise that is diagonal, as independent readings have, is its own factors, U_R = I, which leaves H
-        // and r as they are: the factorization and the solves are skipped for the same result.
-        if (auto const error = varianceError())
-        {
-            return std::unexpected{*error};
-        }
-    }
-    else
-    {
-        auto const noise = udFactorize(linearization.noise);
-        if (!noise)
-        {
-            return std::unexpected{noise.error()};
-        }
-        auto const noiseUpper = noise->unitUpper.template triangularView<Eigen::UnitUpper>();
-        internal::solveInPlace(noiseUpper, rows);
-        internal::solveInPlace(noiseUpper, residual);
-        noiseVariances = noise->diagonal;
+        return std::unexpected{*error};
     }
 
     // The prior's factors, which the report and the consider update read and a failure or refusal puts back; the
@@ -488,6 +429,7 @@ updateInPlace(
         "repairing the innovation covariance is the covariance form's (decisions.md [gaussian-forms])"
     );
     static_assert(internal::checkNoiseFixedForForm<M>());
+    static_assert(internal::checkNotCarlson<typename M::FormType>());
     static_assert(
         M::HasMethod,
         "a Kalman update pushes the prior through the model by a method: observe(method, model, z)"
@@ -615,6 +557,7 @@ updateInPlaceGiven(
 {
     using R = std::remove_cvref_t<decltype(f.resolved())>;
     checkGivenUpdateOfForm<M, R, P>();
+    static_assert(internal::checkNotCarlson<typename M::FormType>());
     auto const considered = consideredRows(f.resolved(), rest.space());
     return withValue(
         linearizeGivenBlock<Scalar>(givenBlockPrior<typename R::Method>(rest), f, value),
@@ -633,14 +576,22 @@ updateInPlaceGiven(
  * \f$ \bar K_i / \sqrt{\alpha_i} \f$; or the GaussianError foldIntoUd() returns. The factors are carried to no point's
  * mean (decisions.md [covariance-reset]).
  */
-template <typename Space, typename Scalar, typename MeasurementSpace, typename Noise, std::size_t K>
+template <
+    typename Space,
+    typename Scalar,
+    typename MeasurementSpace,
+    typename Noise,
+    std::size_t K,
+    CovarianceUpdate Update>
 [[nodiscard]] std::expected<SharedFormUpdate<UdGaussianParams<Space, Scalar>, MeasurementSpace>, GaussianError>
 sharedFormUpdate(
     UdGaussianParams<Space, Scalar> const & prior,
     MeasurementLinearization<Space, MeasurementSpace, Scalar, Noise> const & linearization,
-    ConsideredRows<K> const & considered
+    ConsideredRows<K> const & considered,
+    Update const &
 )
 {
+    static_assert(internal::checkNotCarlson<Update>());
     using Form = UdGaussianParams<Space, Scalar>;
     using Result = SharedFormUpdate<Form, MeasurementSpace>;
     using InnovationMatrix = typename Result::InnovationMatrix;

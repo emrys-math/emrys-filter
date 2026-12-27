@@ -32,7 +32,15 @@ namespace Emrys
  * statistical linearization of the measurement by its own method [covariance-update-forms]. The factor represents the
  * covariance at twice the precision and stays positive semidefinite where the covariance form's
  * subtraction can lose definiteness, which is the case of a measurement far more precise than the
- * prior. propagate() returns a \c std::expected, empty only when an Unscented with a negative
+ * prior.
+ *
+ * The update's rounding is relative to the array's largest entries, so where measurements determine the state
+ * \f$ \sigma \f$ times more finely than the prior did, the posterior keeps a relative error of about \f$ \sigma \f$
+ * times the scalar's rounding, which matters in \c float. updates::Carlson, given to observe() for such a measurement,
+ * updates the root one scalar at a time instead and usually keeps the posterior to rounding
+ * [covariance-update-forms], as a UdKalmanFilter does.
+ *
+ * propagate() returns a \c std::expected, empty only when an Unscented with a negative
  * center weight leaves the propagated covariance indefinite; update() returns one too, empty only
  * when the innovation's factor has a zero on its diagonal [innovation-cholesky]. Measurement
  * noise has one component and the policy is Collapse, Select, or a Gate over them; there is no
@@ -49,7 +57,7 @@ namespace Emrys
  * \tparam Upkeep_  the upkeep maintain() runs on the state (see \ref Upkeep), upkeep::None unless given
  *                  one; RepairCovariance does not apply to this form
  *
- * \sa KalmanFilter, SqrtGaussianParams, SqrtInfoFilter
+ * \sa KalmanFilter, SqrtGaussianParams, SqrtInfoFilter, UdKalmanFilter
  */
 template <
     Space Space_,

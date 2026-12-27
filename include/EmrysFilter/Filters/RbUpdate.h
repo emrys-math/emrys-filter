@@ -249,7 +249,7 @@ updateFactorsGivenShared(
         return withValue(
             linearizeGivenBlock<Scalar>(givenBlockPrior<typename R::Method>(prior), f, sampled),
             [&](auto const & linearization) {
-                auto updated = sharedFormUpdate(prior, linearization, considered);
+                auto updated = sharedFormUpdate(prior, linearization, considered, resolved.covarianceUpdate());
                 using MeasurementSpace = typename std::remove_cvref_t<decltype(linearization)>::MeasurementSpaceType;
                 using Update = typename decltype(updated)::value_type;
                 using Outcome = std::expected<std::pair<MeasurementSpace, Update>, GaussianError>;
@@ -393,6 +393,7 @@ updateCovarianceGivenShared(
         // The covariance update in the measurement's form; updates::Joseph's R is the noise plus the
         // linearization error of the measurement before it, N + Omega from the predicted measurement's parts.
         using Form = std::remove_cvref_t<decltype(resolved.covarianceUpdate())>;
+        static_assert(internal::checkNotCarlson<Form>());
         using CovMatrix = std::remove_cvref_t<decltype(posterior.sharedSpread())>;
         if constexpr (std::is_same_v<Form, updates::Standard> || std::is_same_v<Form, updates::Symmetric>)
         {
